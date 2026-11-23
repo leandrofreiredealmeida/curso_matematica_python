@@ -48,6 +48,9 @@ v2 — notebook 02: desenhar_seta, desenhar_sentido_de_percurso,
      desenhar_reta_por_dois_pontos, criar_grafico; parâmetros rotulo_x, rotulo_y e
      passo em criar_plano_cartesiano; ferramentas area_orientada, area_triangulo,
      orientacao, estao_alinhados, area_poligono
+v3 — notebook 03: desenhar_vetor, desenhar_angulo, desenhar_angulo_reto,
+     desenhar_paralelogramo_dos_vetores; ferramentas vetor, modulo, versor,
+     produto_escalar, angulo_entre, projecao, perpendicular, determinante_vetores
 """
 
 # ==================================================================================
@@ -142,6 +145,34 @@ def _conferir_mesma_dimensao(a: np.ndarray, b: np.ndarray) -> None:
             "Os pontos precisam ter a mesma quantidade de coordenadas: "
             "2 no plano, (x, y), ou 3 no espaço, (x, y, z)."
         )
+
+
+def _como_vetor(vetor: Ponto) -> np.ndarray:
+    """Transforma um vetor (tupla, lista ou array) num array de 2 ou 3 números."""
+    coordenadas = _como_coordenadas(vetor)
+    if coordenadas.ndim != 1 or len(coordenadas) not in (2, 3):
+        raise ValueError(
+            "Um vetor precisa ter 2 coordenadas, (x, y), no plano, ou 3, (x, y, z), "
+            f"no espaço, mas recebi {vetor!r}."
+        )
+    return coordenadas
+
+
+def _eh_nulo(vetor: np.ndarray) -> bool:
+    """Diz se todas as coordenadas do vetor são (praticamente) zero."""
+    return bool(np.all(np.abs(vetor) < TOLERANCIA))
+
+
+def _angulo_da_direcao(vetor: Ponto) -> float:
+    """Devolve o ângulo (em radianos, entre −π e π) que a direção do vetor forma com
+    o semieixo x positivo, medido no sentido anti-horário.
+
+    Usa math.atan2(y, x), que recebe as duas coordenadas separadas e por isso acerta
+    o quadrante (math.atan(y / x) não conseguiria distinguir (1, 1) de (−1, −1)).
+    Esta conta é estudada no notebook 03.
+    """
+    x, y = _como_ponto_2d(vetor)
+    return math.atan2(y, x)
 
 
 def _cor_transparente(cor: str, opacidade: float) -> str:
@@ -1024,6 +1055,280 @@ def desenhar_circulo_de_alcance(
     return fig
 
 
+def desenhar_vetor(
+    fig: go.Figure,
+    vetor: Ponto,
+    origem: Ponto = (0, 0),
+    rotulo: str | None = None,
+    cor: str | None = None,
+    espessura: float = 3,
+    mostrar_coordenadas: bool = False,
+) -> go.Figure:
+    """Desenha um vetor como uma seta que começa em `origem` e termina em
+    `origem + vetor`.
+
+    Lembre: um vetor é um deslocamento, não um lugar. O MESMO vetor pode ser
+    desenhado a partir de qualquer origem; mudar a origem só muda onde a seta
+    aparece, não o vetor.
+
+    Ao passar o mouse sobre a ponta da seta, a figura mostra o vetor e os pontos de
+    início e de chegada. O vetor nulo, que "não aponta para lugar nenhum", aparece
+    como uma pequena bolinha vazada na origem, sem seta.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        vetor: as coordenadas do vetor, como (x, y).
+        origem: o ponto de onde a seta sai. O padrão é a origem (0, 0).
+        rotulo: nome do vetor, por exemplo "u" (opcional). Fica perto do meio da
+            seta, do lado esquerdo de quem anda no sentido dela.
+        cor: cor da seta e do rótulo. Se não for informada, usa CORES["reta"].
+        espessura: espessura da linha.
+        mostrar_coordenadas: se True (e com rótulo), escreve "u = (3, 1)" em vez
+            de só "u".
+
+    Retorna:
+        A mesma figura, com o vetor desenhado.
+
+    Exemplo:
+        >>> fig = desenhar_vetor(fig, (3, 1), rotulo="u", mostrar_coordenadas=True)
+        >>> fig = desenhar_vetor(fig, (3, 1), origem=(-4, 2))   # o mesmo vetor
+    """
+    v = _como_ponto_2d(vetor)
+    inicio = _como_ponto_2d(origem)
+    fim = inicio + v
+    cor = cor or CORES["reta"]
+    # Texto do vetor: "u = (3, 1)", ou só "(3, 1)" se ele não tiver nome.
+    coordenadas = _formatar_ponto(None, v)
+    texto_completo = f"{rotulo} = {coordenadas}" if rotulo else coordenadas
+    texto = texto_completo if mostrar_coordenadas else rotulo
+    passar_o_mouse = (
+        f"{texto_completo}<br>de {_formatar_ponto(None, inicio)} "
+        f"até {_formatar_ponto(None, fim)}<extra></extra>"
+    )
+
+    if _eh_nulo(v):
+        # Vetor nulo: não há seta. Uma bolinha vazada marca onde ele "está".
+        fig.add_trace(
+            go.Scatter(
+                x=[inicio[0]], y=[inicio[1]],
+                mode="markers+text" if texto else "markers",
+                marker=dict(size=10, color=cor, symbol="circle-open",
+                            line=dict(width=2, color=cor)),
+                text=[texto] if texto else None,
+                textposition="top right",
+                textfont=dict(color=cor, size=14),
+                hovertemplate=passar_o_mouse,
+                cliponaxis=False,
+                showlegend=False,
+            )
+        )
+        return fig
+
+    fig = desenhar_seta(fig, inicio, fim, cor=cor, espessura=espessura)
+    # Um marcador invisível na ponta, só para mostrar as coordenadas ao passar o
+    # mouse (as setas do Plotly não têm essa informação).
+    fig.add_trace(
+        go.Scatter(
+            x=[fim[0]], y=[fim[1]],
+            mode="markers",
+            marker=dict(size=12, color=cor, opacity=0),
+            hovertemplate=passar_o_mouse,
+            showlegend=False,
+        )
+    )
+    if texto:
+        # O rótulo vai para o meio da seta, empurrado para a ESQUERDA de quem anda no
+        # sentido dela. A esquerda de uma direção (a, b) é a direção (−b, a): a mesma
+        # seta girada 90° no sentido anti-horário.
+        meio = (inicio + fim) / 2
+        esquerda = np.array([-v[1], v[0]])
+        fig = _escrever(
+            fig, meio, texto, cor, 14,
+            posicao_do_texto=_posicao_do_texto(esquerda[0], esquerda[1]),
+        )
+    return fig
+
+
+def desenhar_angulo(
+    fig: go.Figure,
+    vertice: Ponto,
+    direcao1: Ponto,
+    direcao2: Ponto,
+    rotulo: str | None = None,
+    cor: str | None = None,
+    raio: float = 0.6,
+) -> go.Figure:
+    """Desenha o arco que marca o ângulo entre duas direções que saem de um vértice.
+
+    O arco é um pedaço de circunferência com centro no vértice e vai da direção 1
+    até a direção 2 pelo caminho MENOR (um ângulo entre 0° e 180°). As direções são
+    vetores, não pontos: para o ângulo do triângulo ABC no vértice A, use as
+    direções B − A e C − A.
+
+    A conta do ângulo entre dois vetores é estudada no notebook 03. Aqui ela só serve
+    para desenhar o arco; o valor do ângulo deve ser calculado no notebook e passado
+    no rótulo.
+
+    Parâmetros:
+        fig: a figura.
+        vertice: o vértice do ângulo, como (x, y).
+        direcao1: o vetor da primeira direção, como (x, y).
+        direcao2: o vetor da segunda direção, como (x, y).
+        rotulo: texto escrito do lado de fora do arco, no meio dele, por exemplo "θ"
+            ou "45°" (opcional).
+        cor: cor do arco e do rótulo. Se não for informada, usa CORES["destaque"].
+        raio: raio do arco.
+
+    Retorna:
+        A mesma figura, com o arco desenhado. Se uma das direções for o vetor nulo,
+        não há ângulo e a figura volta sem mudanças.
+
+    Exemplo:
+        >>> fig = desenhar_angulo(fig, (0, 0), (3, 1), (1, 2), rotulo="45°")
+    """
+    v = _como_ponto_2d(vertice)
+    d1, d2 = _como_ponto_2d(direcao1), _como_ponto_2d(direcao2)
+    if _eh_nulo(d1) or _eh_nulo(d2):
+        return fig
+    cor = cor or CORES["destaque"]
+
+    # Ângulos (em radianos) das duas direções com o eixo x, e a diferença entre
+    # eles trazida para o intervalo (−π, π]: assim o arco segue o caminho menor.
+    inicio = _angulo_da_direcao(d1)
+    diferenca = _angulo_da_direcao(d2) - inicio
+    while diferenca <= -math.pi:
+        diferenca += 2 * math.pi
+    while diferenca > math.pi:
+        diferenca -= 2 * math.pi
+
+    # 40 pontos do arco. Cada ponto é (vx + r·cos t, vy + r·sen t), como no ciclo
+    # trigonométrico do módulo 05.
+    angulos = np.linspace(inicio, inicio + diferenca, 40)
+    fig.add_trace(
+        go.Scatter(
+            x=v[0] + raio * np.cos(angulos), y=v[1] + raio * np.sin(angulos),
+            mode="lines",
+            line=dict(color=cor, width=2.5),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+    if rotulo:
+        # O rótulo fica na metade do arco, um pouco do lado de fora dele.
+        meio = inicio + diferenca / 2
+        posicao = v + 1.6 * raio * np.array([math.cos(meio), math.sin(meio)])
+        fig = _escrever(fig, posicao, rotulo, cor, 13)
+    return fig
+
+
+def desenhar_angulo_reto(
+    fig: go.Figure,
+    vertice: Ponto,
+    direcao1: Ponto,
+    direcao2: Ponto,
+    tamanho: float = 0.35,
+    cor: str | None = None,
+) -> go.Figure:
+    """Desenha o quadradinho que marca um ângulo reto entre duas direções.
+
+    Atenção: a função NÃO verifica se o ângulo é reto. Quem decide quando usar a
+    marca é o notebook (por exemplo, depois de conferir que um produto escalar é
+    zero).
+
+    Parâmetros:
+        fig: a figura.
+        vertice: o canto do ângulo, como (x, y).
+        direcao1: o vetor da primeira direção, como (x, y).
+        direcao2: o vetor da segunda direção, como (x, y).
+        tamanho: o lado do quadradinho.
+        cor: cor da marca. Se não for informada, usa CORES["apoio"].
+
+    Retorna:
+        A mesma figura, com a marca. Se uma das direções for o vetor nulo, a figura
+        volta sem mudanças.
+
+    Exemplo:
+        >>> fig = desenhar_angulo_reto(fig, (0, 0), (2, 1), (-1, 2))
+    """
+    v = _como_ponto_2d(vertice)
+    d1, d2 = _como_ponto_2d(direcao1), _como_ponto_2d(direcao2)
+    if _eh_nulo(d1) or _eh_nulo(d2):
+        return fig
+    # Direções de comprimento 1 (o "versor" do notebook 03), multiplicadas pelo
+    # tamanho do quadradinho.
+    passo1 = tamanho * d1 / math.hypot(d1[0], d1[1])
+    passo2 = tamanho * d2 / math.hypot(d2[0], d2[1])
+    cantos = [v + passo1, v + passo1 + passo2, v + passo2]
+    fig.add_trace(
+        go.Scatter(
+            x=[c[0] for c in cantos], y=[c[1] for c in cantos],
+            mode="lines",
+            line=dict(color=cor or CORES["apoio"], width=1.8),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+    return fig
+
+
+def desenhar_paralelogramo_dos_vetores(
+    fig: go.Figure,
+    u: Ponto,
+    v: Ponto,
+    origem: Ponto = (0, 0),
+    cor: str | None = None,
+    opacidade: float = 0.15,
+    tracejado: bool = True,
+) -> go.Figure:
+    """Desenha o paralelogramo que tem os vetores u e v como lados.
+
+    Os vértices são origem, origem + u, origem + u + v e origem + v. O interior é
+    pintado de leve e os dois lados "de cima" (os que não são as próprias setas de u
+    e v) são desenhados como linhas. Esta função NÃO desenha as setas de u e v: use
+    `desenhar_vetor` para elas.
+
+    Parâmetros:
+        fig: a figura.
+        u: o primeiro vetor, como (x, y).
+        v: o segundo vetor, como (x, y).
+        origem: o ponto de onde u e v saem. O padrão é (0, 0).
+        cor: cor do interior e dos lados. Se não for informada, usa
+            CORES["plano_secundario"].
+        opacidade: opacidade do interior, de 0 a 1.
+        tracejado: se True (o padrão), os dois lados de cima ficam tracejados.
+
+    Retorna:
+        A mesma figura, com o paralelogramo desenhado.
+
+    Exemplo:
+        >>> fig = desenhar_paralelogramo_dos_vetores(fig, (3, 1), (1, 2))
+    """
+    o = _como_ponto_2d(origem)
+    pu, pv = o + _como_ponto_2d(u), o + _como_ponto_2d(v)
+    oposto = pu + pv - o     # o vértice origem + u + v
+    cor = cor or CORES["plano_secundario"]
+    # O interior: um polígono sem contorno (os lados vêm a seguir).
+    fig.add_trace(
+        go.Scatter(
+            x=[o[0], pu[0], oposto[0], pv[0], o[0]],
+            y=[o[1], pu[1], oposto[1], pv[1], o[1]],
+            mode="lines",
+            fill="toself",
+            fillcolor=_cor_transparente(cor, opacidade),
+            line=dict(width=0, color=cor),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+    # Os dois lados de cima: a cópia de v que sai da ponta de u e a cópia de u que
+    # sai da ponta de v.
+    for inicio in (pu, pv):
+        fig = desenhar_segmento(
+            fig, inicio, oposto, cor=cor, espessura=1.5, tracejado=tracejado
+        )
+    return fig
+
+
 # ==================================================================================
 # Desenho no espaço
 # ==================================================================================
@@ -1291,3 +1596,224 @@ def area_poligono(vertices: Sequence[Ponto]) -> float:
         xj, yj = pontos[(i + 1) % n]   # o "% n" faz o último vértice voltar ao primeiro
         soma += xi * yj - xj * yi
     return float(abs(soma) / 2)
+
+
+# --- Vetores (notebook 03) ---
+# As ferramentas abaixo aceitam tuplas, listas ou arrays do NumPy e devolvem arrays
+# (ou números). Quase todas valem no plano e no espaço; perpendicular e
+# determinante_vetores são só do plano.
+def vetor(a: Ponto, b: Ponto) -> np.ndarray:
+    """Calcula o vetor AB, que leva o ponto A ao ponto B.
+
+    Deduzida no notebook 03 (Vetores no plano).
+
+    AB = B − A, coordenada a coordenada: é o deslocamento (Δx, Δy) do notebook 01.
+
+    Parâmetros:
+        a: o ponto A, como (x, y) ou (x, y, z).
+        b: o ponto B, com a mesma quantidade de coordenadas.
+
+    Retorna:
+        O vetor AB, como array do NumPy.
+
+    Levanta:
+        ValueError: se os pontos tiverem quantidades diferentes de coordenadas.
+
+    Exemplo:
+        >>> vetor((2, -1), (5, 3))
+        array([3., 4.])
+    """
+    pa, pb = _como_coordenadas(a), _como_coordenadas(b)
+    _conferir_mesma_dimensao(pa, pb)
+    return pb - pa
+
+
+def modulo(v: Ponto) -> float:
+    """Calcula o módulo (o comprimento) do vetor v.
+
+    Deduzida no notebook 03 (Vetores no plano).
+
+    |v| = √(vx² + vy²) (no espaço, entra também vz²): é a fórmula da distância do
+    notebook 01, entre a origem e a ponta do vetor.
+
+    Parâmetros:
+        v: o vetor, como (x, y) ou (x, y, z).
+
+    Retorna:
+        O módulo, um número maior ou igual a zero.
+
+    Exemplo:
+        >>> modulo((3, 4))
+        5.0
+    """
+    coordenadas = _como_vetor(v)
+    return float(math.sqrt(sum(c**2 for c in coordenadas)))
+
+
+def versor(v: Ponto) -> np.ndarray:
+    """Calcula o versor de v: o vetor de comprimento 1 com a direção e o sentido de v.
+
+    Deduzida no notebook 03 (Vetores no plano).
+
+    versor = v / |v|.
+
+    Parâmetros:
+        v: o vetor, como (x, y) ou (x, y, z).
+
+    Retorna:
+        O versor, como array do NumPy.
+
+    Levanta:
+        ValueError: se v for o vetor nulo, que não tem direção.
+
+    Exemplo:
+        >>> versor((3, 4))
+        array([0.6, 0.8])
+    """
+    coordenadas = _como_vetor(v)
+    comprimento = modulo(coordenadas)
+    if comprimento < TOLERANCIA:
+        raise ValueError("O vetor nulo não tem versor: ele não tem direção.")
+    return coordenadas / comprimento
+
+
+def produto_escalar(u: Ponto, v: Ponto) -> float:
+    """Calcula o produto escalar u · v.
+
+    Deduzida no notebook 03 (Vetores no plano).
+
+    u · v = ux·vx + uy·vy (no espaço, + uz·vz). Também vale |u|·|v|·cos θ, em que θ é
+    o ângulo entre os vetores: as duas fórmulas coincidem pela Lei dos Cossenos.
+
+    Parâmetros:
+        u: o primeiro vetor, como (x, y) ou (x, y, z).
+        v: o segundo vetor, com a mesma quantidade de coordenadas.
+
+    Retorna:
+        O produto escalar (um número: positivo, negativo ou zero).
+
+    Levanta:
+        ValueError: se os vetores tiverem quantidades diferentes de coordenadas.
+
+    Exemplo:
+        >>> produto_escalar((1, 2, 3), (4, 5, 6))
+        32.0
+    """
+    cu, cv = _como_vetor(u), _como_vetor(v)
+    _conferir_mesma_dimensao(cu, cv)
+    return float(sum(a * b for a, b in zip(cu, cv)))
+
+
+def angulo_entre(u: Ponto, v: Ponto) -> float:
+    """Calcula o ângulo entre os vetores u e v, em GRAUS, de 0° a 180°.
+
+    Deduzida no notebook 03 (Vetores no plano).
+
+    cos θ = (u · v) / (|u|·|v|). Antes do arco-cosseno, o cosseno é limitado ao
+    intervalo [−1, 1]: um erro de arredondamento (como 1.0000000002) faria o
+    math.acos dar erro.
+
+    Parâmetros:
+        u: o primeiro vetor, como (x, y) ou (x, y, z).
+        v: o segundo vetor, com a mesma quantidade de coordenadas.
+
+    Retorna:
+        O ângulo, em graus.
+
+    Levanta:
+        ValueError: se um dos vetores for nulo (o vetor nulo não tem direção, então
+            não forma ângulo com nenhum vetor).
+
+    Exemplo:
+        >>> round(angulo_entre((3, 1), (1, 2)), 6)
+        45.0
+    """
+    modulo_u, modulo_v = modulo(u), modulo(v)
+    if modulo_u < TOLERANCIA or modulo_v < TOLERANCIA:
+        raise ValueError(
+            "O vetor nulo não tem direção: não existe ângulo entre ele e outro vetor."
+        )
+    cosseno = produto_escalar(u, v) / (modulo_u * modulo_v)
+    cosseno = max(-1.0, min(1.0, cosseno))
+    # math.acos devolve radianos; convertemos para graus.
+    return math.degrees(math.acos(cosseno))
+
+
+def projecao(u: Ponto, v: Ponto) -> np.ndarray:
+    """Calcula a projeção ortogonal (vetorial) de u sobre v: a "sombra" de u na
+    direção de v.
+
+    Deduzida no notebook 03 (Vetores no plano).
+
+    proj = ((u · v) / |v|²) · v. Se u · v < 0, a projeção aponta para o lado
+    contrário de v.
+
+    Parâmetros:
+        u: o vetor que é projetado, como (x, y) ou (x, y, z).
+        v: o vetor que dá a direção, com a mesma quantidade de coordenadas.
+
+    Retorna:
+        A projeção, como array do NumPy.
+
+    Levanta:
+        ValueError: se v for o vetor nulo (ele não define uma direção).
+
+    Exemplo:
+        >>> projecao((4, 3), (2, 1))
+        array([4.4, 2.2])
+    """
+    cv = _como_vetor(v)
+    quadrado_do_modulo = produto_escalar(cv, cv)
+    if quadrado_do_modulo < TOLERANCIA:
+        raise ValueError(
+            "Não dá para projetar sobre o vetor nulo: ele não define uma direção."
+        )
+    return (produto_escalar(u, cv) / quadrado_do_modulo) * cv
+
+
+def perpendicular(v: Ponto) -> np.ndarray:
+    """Gira o vetor v = (a, b) de 90° no sentido anti-horário: devolve (−b, a).
+
+    Deduzida no notebook 03 (Vetores no plano).
+
+    O resultado é sempre perpendicular a v, porque a·(−b) + b·a = 0, e tem o mesmo
+    módulo. Só vale no plano.
+
+    Parâmetros:
+        v: o vetor, como (x, y).
+
+    Retorna:
+        O vetor girado, como array do NumPy.
+
+    Exemplo:
+        >>> perpendicular((3, 1))
+        array([-1.,  3.])
+    """
+    a, b = _como_ponto_2d(v)
+    return np.array([-b, a])
+
+
+def determinante_vetores(u: Ponto, v: Ponto) -> float:
+    """Calcula o determinante de dois vetores do plano: ux·vy − uy·vx.
+
+    Deduzida no notebook 03 (Vetores no plano).
+
+    O valor absoluto é a área do paralelogramo de lados u e v (|u|·|v|·sen θ). O
+    sinal é positivo quando o giro de u para v (pelo caminho menor) é anti-horário,
+    negativo quando é horário e zero quando os vetores são paralelos. Só vale no
+    plano: no espaço, o notebook 18 traz o produto vetorial.
+
+    Parâmetros:
+        u: o primeiro vetor, como (x, y).
+        v: o segundo vetor, como (x, y).
+
+    Retorna:
+        O determinante (um número: positivo, negativo ou zero).
+
+    Exemplo:
+        >>> determinante_vetores((3, 1), (1, 2))
+        5.0
+    """
+    ux, uy = _como_ponto_2d(u)
+    vx, vy = _como_ponto_2d(v)
+    return float(ux * vy - uy * vx)
