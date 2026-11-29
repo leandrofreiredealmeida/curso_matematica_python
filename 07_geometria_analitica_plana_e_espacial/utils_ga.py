@@ -51,6 +51,11 @@ v2 — notebook 02: desenhar_seta, desenhar_sentido_de_percurso,
 v3 — notebook 03: desenhar_vetor, desenhar_angulo, desenhar_angulo_reto,
      desenhar_paralelogramo_dos_vetores; ferramentas vetor, modulo, versor,
      produto_escalar, angulo_entre, projecao, perpendicular, determinante_vetores
+v4 — notebook 04: texto_equacao_geral, texto_equacao_reduzida, texto_equacao_vertical;
+     desenhar_reta_da_equacao; ferramentas reta_por_dois_pontos,
+     reta_por_ponto_e_normal, reta_por_ponto_e_diretor, reta_por_ponto_e_inclinacao,
+     pertence_a_reta, coeficiente_angular, forma_reduzida, inclinacao, vetor_normal,
+     vetor_diretor, intersecoes_com_eixos, mesma_reta, ponto_da_reta
 """
 
 # ==================================================================================
@@ -68,6 +73,13 @@ import plotly.graph_objects as go
 # Um ponto pode ser escrito como tupla, lista ou array do NumPy: (x, y) no plano e,
 # a partir da parte espacial do módulo, (x, y, z).
 Ponto: TypeAlias = Sequence[float] | np.ndarray
+
+# Uma reta do plano é guardada como a tupla (a, b, c) da equação geral
+# ax + by + c = 0 (notebook 04). Tuplas proporcionais são a MESMA reta.
+Reta: TypeAlias = Sequence[float]
+
+# O sinal de menos dos textos de equações: o "−" tipográfico, mais longo que o "-".
+_MENOS = "−"
 
 # Tolerância numérica: o computador faz contas com pequenos erros de arredondamento,
 # então "zero" na prática quer dizer "menor que este número".
@@ -199,6 +211,62 @@ def _formatar_numero(valor: float) -> str:
     # "1.50" -> "1.5" -> "1,5": tiramos os zeros do fim e trocamos o ponto pela vírgula.
     texto = f"{arredondado:.2f}".rstrip("0")
     return texto.replace(".", ",")
+
+
+def _formatar_valor_absoluto(valor: float, casas: int) -> str:
+    """Escreve o valor absoluto de um número com até `casas` casas e vírgula decimal.
+
+    Inteiros aparecem sem casas decimais (3, e não 3.0); os demais, com no máximo
+    `casas` casas, sem zeros sobrando no fim: 0,5 e não 0,50. O sinal fica de fora,
+    porque nas equações ele vira o " + " ou o " − " entre os termos.
+    """
+    arredondado = round(abs(float(valor)), casas)
+    if abs(arredondado - round(arredondado)) < TOLERANCIA:
+        return str(round(arredondado))
+    texto = f"{arredondado:.{casas}f}".rstrip("0")
+    return texto.replace(".", ",")
+
+
+def _juntar_termos(termos: list[tuple[float, str]], casas: int) -> str:
+    """Monta uma soma "limpa" a partir de pares (coeficiente, variável).
+
+    Exemplo: [(3, "x"), (-4, "y"), (10, "")] vira "3x − 4y + 10".
+    Regras: termos com coeficiente zero (depois de arredondar) somem; coeficiente 1
+    não é escrito ("x", e não "1x"); o sinal de cada termo vira " + " ou " − " entre
+    os termos, e só o primeiro termo pode começar com "−". Se todos os termos
+    sumirem, a soma é "0".
+    """
+    partes = []
+    for coeficiente, variavel in termos:
+        numero = _formatar_valor_absoluto(coeficiente, casas)
+        if numero == "0":
+            continue   # termo zero: não aparece na equação
+        if numero == "1" and variavel:
+            numero = ""   # "1x" vira só "x"
+        negativo = coeficiente < 0
+        if not partes:
+            partes.append(f"{_MENOS if negativo else ''}{numero}{variavel}")
+        else:
+            partes.append(f" {_MENOS if negativo else '+'} {numero}{variavel}")
+    return "".join(partes) if partes else "0"
+
+
+def _como_reta(reta: Reta) -> tuple[float, float, float]:
+    """Confere que a reta é uma tupla (a, b, c) válida e devolve os três números.
+
+    Uma equação ax + by + c = 0 só representa uma reta quando a e b não são os dois
+    zero.
+    """
+    try:
+        a, b, c = (float(numero) for numero in reta)
+    except (TypeError, ValueError):
+        raise ValueError(
+            "Uma reta é guardada como a tupla (a, b, c) da equação geral "
+            f"ax + by + c = 0, mas recebi {reta!r}."
+        ) from None
+    if abs(a) < TOLERANCIA and abs(b) < TOLERANCIA:
+        raise ValueError("Com a = 0 e b = 0, a equação não representa uma reta.")
+    return a, b, c
 
 
 def _formatar_ponto(rotulo: str | None, ponto: Ponto) -> str:
@@ -808,7 +876,9 @@ def desenhar_reta_por_dois_pontos(
 ) -> go.Figure:
     """Desenha a reta que passa por A e B, atravessando toda a janela da figura.
 
-    As equações da reta serão estudadas no notebook 04. Aqui a reta é só desenhada.
+    As equações da reta são estudadas no notebook 04. Aqui a reta é só desenhada (a
+    partir do notebook 05, `desenhar_reta_da_equacao` desenha a reta direto da
+    equação geral).
 
     A janela é lida dos intervalos da figura (os x_min, x_max, y_min e y_max usados
     em `criar_plano_cartesiano`). Se a reta passar fora da janela, nada é desenhado.
@@ -872,6 +942,57 @@ def desenhar_reta_por_dois_pontos(
             posicao_do_texto=_posicao_do_texto(lado[0], lado[1]),
         )
     return fig
+
+
+def desenhar_reta_da_equacao(
+    fig: go.Figure,
+    reta: Reta,
+    rotulo: str | None = None,
+    cor: str | None = None,
+    espessura: float = 2,
+    tracejado: bool = False,
+    mostrar_equacao: bool = False,
+) -> go.Figure:
+    """Desenha a reta de equação geral ax + by + c = 0, dada como a tupla (a, b, c).
+
+    Deduzida no notebook 04. No próprio notebook 04, desenhe as retas calculando dois
+    pontos e usando `desenhar_reta_por_dois_pontos`.
+
+    Por dentro, a função acha um ponto da reta (`ponto_da_reta`), anda dali um vetor
+    diretor (`vetor_diretor`) para obter um segundo ponto e chama
+    `desenhar_reta_por_dois_pontos`. Só pode ser usada a partir do notebook 05.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        reta: a tupla (a, b, c), com a e b não ambos nulos.
+        rotulo: nome da reta, por exemplo "r" (opcional).
+        cor: cor da reta. Se não for informada, usa CORES["reta"].
+        espessura: espessura da linha.
+        tracejado: se True, desenha a linha tracejada.
+        mostrar_equacao: se True, o texto perto da borda da janela inclui a equação
+            geral, por exemplo "r: 3x − 4y + 10 = 0".
+
+    Retorna:
+        A mesma figura, com a reta desenhada.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> fig = desenhar_reta_da_equacao(fig, (3, -4, 10), rotulo="r",
+        ...                                mostrar_equacao=True)
+    """
+    a, b, c = _como_reta(reta)
+    inicio = ponto_da_reta((a, b, c))
+    fim = inicio + vetor_diretor((a, b, c))
+    texto = rotulo
+    if mostrar_equacao:
+        equacao = texto_equacao_geral(a, b, c)
+        texto = f"{rotulo}: {equacao}" if rotulo else equacao
+    return desenhar_reta_por_dois_pontos(
+        fig, inicio, fim, rotulo=texto, cor=cor or CORES["reta"],
+        espessura=espessura, tracejado=tracejado,
+    )
 
 
 def desenhar_projecoes(
@@ -1327,6 +1448,77 @@ def desenhar_paralelogramo_dos_vetores(
             fig, inicio, oposto, cor=cor, espessura=1.5, tracejado=tracejado
         )
     return fig
+
+
+# --- Textos de equações ---
+# Estas funções só ESCREVEM equações de um jeito limpo (sem "+ −", sem "1x", sem
+# "0y"). Elas não fazem nenhuma conta de geometria: podem ser usadas em qualquer
+# notebook a partir do 04, inclusive nele.
+def texto_equacao_geral(a: float, b: float, c: float, casas: int = 2) -> str:
+    """Escreve a equação geral ax + by + c = 0 em texto limpo.
+
+    A função NÃO simplifica a equação: ela não divide por fatores comuns nem troca
+    os sinais. Ela só escreve o que recebe. Por exemplo, (6, -8, 20) vira
+    "6x − 8y + 20 = 0", e não "3x − 4y + 10 = 0".
+
+    Parâmetros:
+        a: o coeficiente de x.
+        b: o coeficiente de y.
+        c: o termo independente.
+        casas: número máximo de casas decimais (inteiros aparecem sem casas).
+
+    Retorna:
+        O texto da equação, com vírgula decimal e o sinal de menos tipográfico (−).
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> texto_equacao_geral(3, -4, 10)
+        '3x − 4y + 10 = 0'
+        >>> texto_equacao_geral(0.5, 1.25, -3)
+        '0,5x + 1,25y − 3 = 0'
+    """
+    if abs(a) < TOLERANCIA and abs(b) < TOLERANCIA:
+        raise ValueError("Com a = 0 e b = 0, a equação não representa uma reta.")
+    return f"{_juntar_termos([(a, 'x'), (b, 'y'), (c, '')], casas)} = 0"
+
+
+def texto_equacao_reduzida(m: float, q: float, casas: int = 2) -> str:
+    """Escreve a equação reduzida y = mx + q em texto limpo.
+
+    Parâmetros:
+        m: o coeficiente angular.
+        q: o coeficiente linear (onde a reta corta o eixo y).
+        casas: número máximo de casas decimais (inteiros aparecem sem casas).
+
+    Retorna:
+        O texto da equação, com vírgula decimal e o sinal de menos tipográfico (−).
+
+    Exemplo:
+        >>> texto_equacao_reduzida(2, -1)
+        'y = 2x − 1'
+        >>> texto_equacao_reduzida(0, 3)
+        'y = 3'
+    """
+    return f"y = {_juntar_termos([(m, 'x'), (q, '')], casas)}"
+
+
+def texto_equacao_vertical(k: float, casas: int = 2) -> str:
+    """Escreve a equação x = k de uma reta vertical em texto limpo.
+
+    Parâmetros:
+        k: a abscissa de todos os pontos da reta.
+        casas: número máximo de casas decimais (inteiros aparecem sem casas).
+
+    Retorna:
+        O texto da equação, por exemplo "x = −1,5".
+
+    Exemplo:
+        >>> texto_equacao_vertical(3)
+        'x = 3'
+    """
+    return f"x = {_juntar_termos([(k, '')], casas)}"
 
 
 # ==================================================================================
@@ -1817,3 +2009,362 @@ def determinante_vetores(u: Ponto, v: Ponto) -> float:
     ux, uy = _como_ponto_2d(u)
     vx, vy = _como_ponto_2d(v)
     return float(ux * vy - uy * vx)
+
+
+# --- Retas (notebook 04) ---
+# Todas recebem e devolvem retas no formato (a, b, c) da equação geral
+# ax + by + c = 0. Duas tuplas proporcionais, como (3, -4, 10) e (6, -8, 20), são a
+# mesma reta: para comparar retas, use mesma_reta, nunca ==.
+def reta_por_dois_pontos(p1: Ponto, p2: Ponto) -> tuple[float, float, float]:
+    """Encontra a equação geral da reta que passa por dois pontos.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    Vem da condição de alinhamento do notebook 02 com um ponto genérico P(x, y):
+    a = y1 − y2, b = x2 − x1 e c = x1·y2 − x2·y1.
+
+    Parâmetros:
+        p1: um ponto da reta, como (x, y).
+        p2: outro ponto da reta, diferente de p1.
+
+    Retorna:
+        A tupla (a, b, c).
+
+    Levanta:
+        ValueError: se os dois pontos forem iguais.
+
+    Exemplo:
+        >>> reta_por_dois_pontos((-6, -2), (-2, 1))
+        (-3.0, 4.0, -10.0)
+    """
+    x1, y1 = _como_ponto_2d(p1)
+    x2, y2 = _como_ponto_2d(p2)
+    if abs(x2 - x1) < TOLERANCIA and abs(y2 - y1) < TOLERANCIA:
+        raise ValueError(
+            "Os dois pontos são iguais: é preciso dois pontos distintos para "
+            "determinar uma reta."
+        )
+    return float(y1 - y2), float(x2 - x1), float(x1 * y2 - x2 * y1)
+
+
+def reta_por_ponto_e_normal(p: Ponto, n: Ponto) -> tuple[float, float, float]:
+    """Encontra a equação geral da reta que passa por P e é perpendicular a n.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    nx·(x − x0) + ny·(y − y0) = 0, ou seja, a = nx, b = ny e c = −(nx·x0 + ny·y0).
+
+    Parâmetros:
+        p: um ponto da reta, como (x0, y0).
+        n: um vetor normal (perpendicular) à reta, como (nx, ny).
+
+    Retorna:
+        A tupla (a, b, c).
+
+    Levanta:
+        ValueError: se n for o vetor nulo (ele não define uma direção).
+
+    Exemplo:
+        >>> reta_por_ponto_e_normal((2, -1), (3, 4))
+        (3.0, 4.0, -2.0)
+    """
+    x0, y0 = _como_ponto_2d(p)
+    nx, ny = _como_ponto_2d(n)
+    if abs(nx) < TOLERANCIA and abs(ny) < TOLERANCIA:
+        raise ValueError(
+            "O vetor normal não pode ser o vetor nulo: ele não define uma direção."
+        )
+    return float(nx), float(ny), float(-(nx * x0 + ny * y0))
+
+
+def reta_por_ponto_e_diretor(p: Ponto, v: Ponto) -> tuple[float, float, float]:
+    """Encontra a equação geral da reta que passa por P e é paralela a v.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    Gira o vetor diretor v = (vx, vy) de 90° para obter um vetor normal (−vy, vx) e
+    usa `reta_por_ponto_e_normal`.
+
+    Parâmetros:
+        p: um ponto da reta, como (x0, y0).
+        v: um vetor diretor (paralelo) da reta, como (vx, vy).
+
+    Retorna:
+        A tupla (a, b, c).
+
+    Levanta:
+        ValueError: se v for o vetor nulo (ele não define uma direção).
+
+    Exemplo:
+        >>> reta_por_ponto_e_diretor((1, -3), (2, 5))
+        (-5.0, 2.0, 11.0)
+    """
+    vx, vy = _como_ponto_2d(v)
+    if abs(vx) < TOLERANCIA and abs(vy) < TOLERANCIA:
+        raise ValueError(
+            "O vetor diretor não pode ser o vetor nulo: ele não define uma direção."
+        )
+    return reta_por_ponto_e_normal(p, (-vy, vx))
+
+
+def reta_por_ponto_e_inclinacao(p: Ponto, m: float) -> tuple[float, float, float]:
+    """Encontra a equação geral da reta que passa por P com coeficiente angular m.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    Da equação fundamental y − y0 = m(x − x0): mx − y + (y0 − m·x0) = 0.
+
+    Parâmetros:
+        p: um ponto da reta, como (x0, y0).
+        m: o coeficiente angular (a reta não pode ser vertical).
+
+    Retorna:
+        A tupla (a, b, c) = (m, −1, y0 − m·x0).
+
+    Exemplo:
+        >>> reta_por_ponto_e_inclinacao((2, 3), -2)
+        (-2.0, -1.0, 7.0)
+    """
+    x0, y0 = _como_ponto_2d(p)
+    return float(m), -1.0, float(y0 - m * x0)
+
+
+def pertence_a_reta(p: Ponto, reta: Reta, tolerancia: float = TOLERANCIA) -> bool:
+    """Diz se o ponto P está na reta ax + by + c = 0.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    Substitui as coordenadas de P na equação e confere se dá zero. Para o teste não
+    depender da "escala" da equação (3x − 4y + 10 = 0 e 300x − 400y + 1000 = 0 são a
+    mesma reta), o valor é dividido por √(a² + b²) antes de ser comparado com a
+    tolerância.
+
+    Parâmetros:
+        p: o ponto, como (x, y).
+        reta: a tupla (a, b, c).
+        tolerancia: quão perto de zero o valor precisa estar.
+
+    Retorna:
+        True se P está na reta; False caso contrário.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> pertence_a_reta((6, 7), (-3, 4, -10))
+        True
+    """
+    a, b, c = _como_reta(reta)
+    x, y = _como_ponto_2d(p)
+    return bool(abs(a * x + b * y + c) / math.hypot(a, b) <= tolerancia)
+
+
+def coeficiente_angular(reta: Reta) -> float | None:
+    """Calcula o coeficiente angular m = −a/b da reta ax + by + c = 0.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    Parâmetros:
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        O coeficiente angular, ou None se a reta for vertical (b = 0), porque reta
+        vertical não tem coeficiente angular.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> coeficiente_angular((-3, 4, -10))
+        0.75
+    """
+    a, b, _ = _como_reta(reta)
+    if abs(b) < TOLERANCIA:
+        return None
+    return -a / b + 0.0   # o "+ 0.0" transforma um −0.0 em 0.0
+
+
+def forma_reduzida(reta: Reta) -> tuple[float, float] | None:
+    """Calcula (m, q) da equação reduzida y = mx + q da reta ax + by + c = 0.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    Isolando y: m = −a/b e q = −c/b.
+
+    Parâmetros:
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        A tupla (m, q), ou None se a reta for vertical (b = 0).
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> forma_reduzida((-3, 4, -10))
+        (0.75, 2.5)
+    """
+    a, b, c = _como_reta(reta)
+    if abs(b) < TOLERANCIA:
+        return None
+    return -a / b + 0.0, -c / b + 0.0
+
+
+def inclinacao(reta: Reta) -> float:
+    """Calcula a inclinação θ da reta, em GRAUS, com 0° ≤ θ < 180°.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    θ = arctg m, somando 180° quando o resultado é negativo. Reta vertical: 90°.
+
+    Parâmetros:
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        A inclinação, em graus.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> round(inclinacao((1, 1, 0)), 6)
+        135.0
+    """
+    m = coeficiente_angular(reta)
+    if m is None:
+        return 90.0
+    theta = math.degrees(math.atan(m))   # atan devolve radianos; convertemos
+    return theta + 180 if theta < 0 else theta + 0.0
+
+
+def vetor_normal(reta: Reta) -> np.ndarray:
+    """Devolve o vetor normal (a, b) da reta ax + by + c = 0.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    Parâmetros:
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        O vetor (a, b), perpendicular à reta, como array do NumPy.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> vetor_normal((3, -4, 10))
+        array([ 3., -4.])
+    """
+    a, b, _ = _como_reta(reta)
+    return np.array([a, b])
+
+
+def vetor_diretor(reta: Reta) -> np.ndarray:
+    """Devolve um vetor diretor (b, −a) da reta ax + by + c = 0.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    É o vetor normal (a, b) girado 90° no sentido horário: paralelo à reta.
+
+    Parâmetros:
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        O vetor (b, −a), como array do NumPy.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> vetor_diretor((3, -4, 10))
+        array([-4., -3.])
+    """
+    a, b, _ = _como_reta(reta)
+    return np.array([b, -a]) + 0.0
+
+
+def intersecoes_com_eixos(reta: Reta) -> dict[str, float | None]:
+    """Encontra onde a reta ax + by + c = 0 corta os eixos.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    Fazendo y = 0, a reta corta o eixo x em p = −c/a; fazendo x = 0, ela corta o
+    eixo y em q = −c/b.
+
+    Parâmetros:
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        O dicionário {"x": p, "y": q}. Se a reta for paralela a um eixo (ou for o
+        próprio eixo), o valor correspondente é None. Uma reta pela origem tem os
+        dois valores iguais a 0.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> intersecoes_com_eixos((3, 2, -6))
+        {'x': 2.0, 'y': 3.0}
+    """
+    a, b, c = _como_reta(reta)
+    p = None if abs(a) < TOLERANCIA else -c / a + 0.0
+    q = None if abs(b) < TOLERANCIA else -c / b + 0.0
+    return {"x": p, "y": q}
+
+
+def mesma_reta(r: Reta, s: Reta, tolerancia: float = TOLERANCIA) -> bool:
+    """Diz se as tuplas r e s representam a mesma reta (se são proporcionais).
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    As duas tuplas são primeiro divididas pelo próprio tamanho, √(a² + b² + c²),
+    para a comparação não depender da escala. Depois, os três "produtos cruzados"
+    (a1·b2 − a2·b1, a1·c2 − a2·c1 e b1·c2 − b2·c1) precisam ser zero.
+
+    Parâmetros:
+        r: a primeira reta, (a1, b1, c1).
+        s: a segunda reta, (a2, b2, c2).
+        tolerancia: quão perto de zero os produtos cruzados precisam estar.
+
+    Retorna:
+        True se r e s são a mesma reta; False caso contrário.
+
+    Levanta:
+        ValueError: se alguma das tuplas tiver a = 0 e b = 0.
+
+    Exemplo:
+        >>> mesma_reta((3, 2, -5), (6, 4, -10))
+        True
+    """
+    u = np.array(_como_reta(r))
+    v = np.array(_como_reta(s))
+    u, v = u / np.linalg.norm(u), v / np.linalg.norm(v)
+    cruzados = [u[0] * v[1] - v[0] * u[1], u[0] * v[2] - v[0] * u[2],
+                u[1] * v[2] - v[1] * u[2]]
+    return all(abs(valor) <= tolerancia for valor in cruzados)
+
+
+def ponto_da_reta(reta: Reta) -> np.ndarray:
+    """Devolve um ponto da reta ax + by + c = 0.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    O ponto escolhido é o mais perto da origem: −c/(a² + b²)·(a, b). Ele está na
+    reta porque a·(−c·a) + b·(−c·b) = −c·(a² + b²), e somando c dá zero. (Por que
+    ele é o mais perto da origem fica para o notebook 06.)
+
+    Parâmetros:
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        Um ponto da reta, como array do NumPy.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> ponto_da_reta((1, 0, -2))
+        array([2., 0.])
+    """
+    a, b, c = _como_reta(reta)
+    return -c / (a**2 + b**2) * np.array([a, b]) + 0.0
