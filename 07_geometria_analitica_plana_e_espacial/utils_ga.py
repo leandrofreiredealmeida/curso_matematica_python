@@ -56,6 +56,9 @@ v4 — notebook 04: texto_equacao_geral, texto_equacao_reduzida, texto_equacao_v
      reta_por_ponto_e_normal, reta_por_ponto_e_diretor, reta_por_ponto_e_inclinacao,
      pertence_a_reta, coeficiente_angular, forma_reduzida, inclinacao, vetor_normal,
      vetor_diretor, intersecoes_com_eixos, mesma_reta, ponto_da_reta
+v5 — notebook 05: mediatriz (atrasada do notebook 04); ferramentas posicao_relativa,
+     sao_perpendiculares, intersecao_retas, angulo_entre_retas,
+     reta_paralela_por_ponto, reta_perpendicular_por_ponto, tres_retas_concorrentes
 """
 
 # ==================================================================================
@@ -2368,3 +2371,256 @@ def ponto_da_reta(reta: Reta) -> np.ndarray:
     """
     a, b, c = _como_reta(reta)
     return -c / (a**2 + b**2) * np.array([a, b]) + 0.0
+
+
+def mediatriz(a: Ponto, b: Ponto) -> tuple[float, float, float]:
+    """Encontra a equação geral da mediatriz do segmento AB.
+
+    Deduzida no notebook 04 (Equações da reta).
+
+    A mediatriz é o lugar geométrico dos pontos equidistantes de A e de B. Ela passa
+    pelo ponto médio M de AB e tem o vetor AB como vetor normal:
+    (x_B − x_A)·(x − x_M) + (y_B − y_A)·(y − y_M) = 0.
+
+    Parâmetros:
+        a: o ponto A, como (x, y).
+        b: o ponto B, como (x, y), diferente de A.
+
+    Retorna:
+        A tupla (a, b, c) da mediatriz.
+
+    Levanta:
+        ValueError: se A e B forem o mesmo ponto (não há segmento).
+
+    Exemplo:
+        >>> mediatriz((1, 2), (5, 4))
+        (4.0, 2.0, -18.0)
+    """
+    pa, pb = _como_ponto_2d(a), _como_ponto_2d(b)
+    if _eh_nulo(pb - pa):
+        raise ValueError(
+            "A e B são o mesmo ponto: não há segmento, então não há mediatriz."
+        )
+    return reta_por_ponto_e_normal(ponto_medio(pa, pb), vetor(pa, pb))
+
+
+# --- Posições relativas de retas (notebook 05) ---
+# Tudo se decide pelos vetores normais (a, b): o determinante deles diz se as retas
+# têm a mesma direção, e o produto escalar diz se elas são perpendiculares.
+def posicao_relativa(r: Reta, s: Reta, tolerancia: float = TOLERANCIA) -> str:
+    """Diz se as retas r e s são coincidentes, paralelas ou concorrentes.
+
+    Deduzida no notebook 05 (Posições relativas e ângulo entre retas).
+
+    Calcula Δ = a1·b2 − a2·b1, o determinante dos dois vetores normais. Se Δ ≠ 0,
+    as retas são concorrentes. Se Δ = 0, elas têm a mesma direção: são coincidentes
+    quando as tuplas são proporcionais (`mesma_reta`) e paralelas distintas quando
+    não são. Para o teste não depender da escala das equações, Δ é dividido pelo
+    produto dos módulos dos normais (assim ele vira o seno do ângulo entre eles).
+
+    Parâmetros:
+        r: a primeira reta, (a1, b1, c1).
+        s: a segunda reta, (a2, b2, c2).
+        tolerancia: quão perto de zero Δ (já dividido) precisa estar.
+
+    Retorna:
+        Exatamente um destes textos: "coincidentes", "paralelas" ou "concorrentes".
+
+    Levanta:
+        ValueError: se alguma das tuplas tiver a = 0 e b = 0.
+
+    Exemplo:
+        >>> posicao_relativa((2, -3, 1), (4, -6, 5))
+        'paralelas'
+    """
+    n1, n2 = vetor_normal(r), vetor_normal(s)
+    delta = determinante_vetores(n1, n2) / (modulo(n1) * modulo(n2))
+    if abs(delta) > tolerancia:
+        return "concorrentes"
+    return "coincidentes" if mesma_reta(r, s, tolerancia) else "paralelas"
+
+
+def sao_perpendiculares(r: Reta, s: Reta, tolerancia: float = TOLERANCIA) -> bool:
+    """Diz se as retas r e s são perpendiculares.
+
+    Deduzida no notebook 05 (Posições relativas e ângulo entre retas).
+
+    Condição: o produto escalar dos normais é zero, a1·a2 + b1·b2 = 0. Vale para
+    todas as retas, inclusive as verticais. Para o teste não depender da escala das
+    equações, o produto escalar é dividido pelo produto dos módulos dos normais
+    (vira o cosseno do ângulo entre eles) antes de ser comparado com a tolerância.
+
+    Parâmetros:
+        r: a primeira reta, (a1, b1, c1).
+        s: a segunda reta, (a2, b2, c2).
+        tolerancia: quão perto de zero o cosseno precisa estar.
+
+    Retorna:
+        True se r e s são perpendiculares; False caso contrário.
+
+    Levanta:
+        ValueError: se alguma das tuplas tiver a = 0 e b = 0.
+
+    Exemplo:
+        >>> sao_perpendiculares((1, 0, -3), (0, 1, 1))
+        True
+    """
+    n1, n2 = vetor_normal(r), vetor_normal(s)
+    cosseno = produto_escalar(n1, n2) / (modulo(n1) * modulo(n2))
+    return abs(cosseno) <= tolerancia
+
+
+def intersecao_retas(r: Reta, s: Reta) -> np.ndarray | None:
+    """Encontra o ponto onde as retas r e s se cruzam.
+
+    Deduzida no notebook 05 (Posições relativas e ângulo entre retas).
+
+    É a solução do sistema a1·x + b1·y = −c1 e a2·x + b2·y = −c2 pela Regra de
+    Cramer (módulo 03): com Δ = a1·b2 − a2·b1,
+    x = (b1·c2 − b2·c1) / Δ e y = (c1·a2 − c2·a1) / Δ.
+
+    Parâmetros:
+        r: a primeira reta, (a1, b1, c1).
+        s: a segunda reta, (a2, b2, c2).
+
+    Retorna:
+        O ponto de interseção, como array do NumPy, ou None se as retas forem
+        paralelas ou coincidentes (Δ = 0: não há um único ponto comum).
+
+    Levanta:
+        ValueError: se alguma das tuplas tiver a = 0 e b = 0.
+
+    Exemplo:
+        >>> intersecao_retas((1, 1, -5), (2, -1, -1))
+        array([2., 3.])
+    """
+    if posicao_relativa(r, s) != "concorrentes":
+        return None
+    a1, b1, c1 = _como_reta(r)
+    a2, b2, c2 = _como_reta(s)
+    delta = a1 * b2 - a2 * b1
+    x = (b1 * c2 - b2 * c1) / delta
+    y = (c1 * a2 - c2 * a1) / delta
+    return np.array([x, y]) + 0.0   # o "+ 0.0" transforma um −0.0 em 0.0
+
+
+def angulo_entre_retas(r: Reta, s: Reta) -> float:
+    """Calcula o ângulo entre as retas r e s, em GRAUS, de 0° a 90°.
+
+    Deduzida no notebook 05 (Posições relativas e ângulo entre retas).
+
+    O ângulo entre duas retas é o MENOR dos ângulos que elas formam. Pelos normais:
+    cos θ = |n1 · n2| / (|n1|·|n2|). O valor absoluto garante o ângulo agudo (ou
+    reto). Antes do arco-cosseno, o cosseno é limitado a [−1, 1], por causa dos
+    erros de arredondamento. Retas paralelas ou coincidentes formam ângulo de 0°.
+
+    Parâmetros:
+        r: a primeira reta, (a1, b1, c1).
+        s: a segunda reta, (a2, b2, c2).
+
+    Retorna:
+        O ângulo, em graus.
+
+    Levanta:
+        ValueError: se alguma das tuplas tiver a = 0 e b = 0.
+
+    Exemplo:
+        >>> round(angulo_entre_retas((1, -2, 4), (3, -1, -2)), 6)
+        45.0
+    """
+    if posicao_relativa(r, s) != "concorrentes":
+        # Mesma direção: o ângulo é 0°. Devolvemos 0 direto porque, perto de
+        # cos θ = 1, o arco-cosseno amplia os erros de arredondamento.
+        return 0.0
+    n1, n2 = vetor_normal(r), vetor_normal(s)
+    cosseno = abs(produto_escalar(n1, n2)) / (modulo(n1) * modulo(n2))
+    cosseno = max(-1.0, min(1.0, cosseno))
+    # math.acos devolve radianos; convertemos para graus.
+    return math.degrees(math.acos(cosseno))
+
+
+def reta_paralela_por_ponto(r: Reta, p: Ponto) -> tuple[float, float, float]:
+    """Encontra a reta paralela a r que passa pelo ponto P.
+
+    Deduzida no notebook 05 (Posições relativas e ângulo entre retas).
+
+    A paralela tem o MESMO vetor normal (a, b) de r: a(x − x0) + b(y − y0) = 0. Se P
+    estiver em r, a resposta é a própria r.
+
+    Parâmetros:
+        r: a reta, (a, b, c).
+        p: o ponto P, como (x0, y0).
+
+    Retorna:
+        A tupla (a, b, c) da paralela.
+
+    Levanta:
+        ValueError: se a tupla de r tiver a = 0 e b = 0.
+
+    Exemplo:
+        >>> reta_paralela_por_ponto((3, -1, 7), (1, -2))
+        (3.0, -1.0, -5.0)
+    """
+    return reta_por_ponto_e_normal(p, vetor_normal(r))
+
+
+def reta_perpendicular_por_ponto(r: Reta, p: Ponto) -> tuple[float, float, float]:
+    """Encontra a reta perpendicular a r que passa pelo ponto P.
+
+    Deduzida no notebook 05 (Posições relativas e ângulo entre retas).
+
+    O vetor normal da perpendicular é um vetor DIRETOR de r. Aqui usamos (−b, a), o
+    normal de r girado 90° (`perpendicular`): −b(x − x0) + a(y − y0) = 0.
+
+    Parâmetros:
+        r: a reta, (a, b, c).
+        p: o ponto P, como (x0, y0).
+
+    Retorna:
+        A tupla (a, b, c) da perpendicular.
+
+    Levanta:
+        ValueError: se a tupla de r tiver a = 0 e b = 0.
+
+    Exemplo:
+        >>> reta_perpendicular_por_ponto((3, -1, 7), (1, -2))
+        (1.0, 3.0, 5.0)
+    """
+    return reta_por_ponto_e_normal(p, perpendicular(vetor_normal(r)))
+
+
+def tres_retas_concorrentes(
+    r: Reta, s: Reta, t: Reta, tolerancia: float = TOLERANCIA
+) -> bool:
+    """Diz se as retas r, s e t passam por um mesmo ponto.
+
+    Deduzida no notebook 05 (Posições relativas e ângulo entre retas).
+
+    Duas condições juntas: o determinante 3 × 3 dos coeficientes (cada reta numa
+    linha) vale zero E pelo menos duas das retas são concorrentes. A segunda condição
+    é necessária porque o determinante também vale zero quando as três retas são
+    paralelas, e aí não há ponto comum. Para o teste não depender da escala das
+    equações, cada linha do determinante é dividida pelo próprio tamanho.
+
+    Parâmetros:
+        r: a primeira reta, (a1, b1, c1).
+        s: a segunda reta, (a2, b2, c2).
+        t: a terceira reta, (a3, b3, c3).
+        tolerancia: quão perto de zero o determinante precisa estar.
+
+    Retorna:
+        True se as três retas passam por um mesmo ponto; False caso contrário.
+
+    Levanta:
+        ValueError: se alguma das tuplas tiver a = 0 e b = 0.
+
+    Exemplo:
+        >>> tres_retas_concorrentes((1, 1, -3), (2, -1, 0), (4, 1, -6))
+        True
+    """
+    linhas = [np.array(_como_reta(reta)) for reta in (r, s, t)]
+    matriz = np.array([linha / np.linalg.norm(linha) for linha in linhas])
+    if abs(np.linalg.det(matriz)) > tolerancia:
+        return False
+    pares = [(r, s), (r, t), (s, t)]
+    return any(posicao_relativa(p1, p2, tolerancia) == "concorrentes" for p1, p2 in pares)
