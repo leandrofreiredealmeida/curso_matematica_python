@@ -59,6 +59,10 @@ v4 — notebook 04: texto_equacao_geral, texto_equacao_reduzida, texto_equacao_v
 v5 — notebook 05: mediatriz (atrasada do notebook 04); ferramentas posicao_relativa,
      sao_perpendiculares, intersecao_retas, angulo_entre_retas,
      reta_paralela_por_ponto, reta_perpendicular_por_ponto, tres_retas_concorrentes
+v6 — notebook 06: desenhar_distancia; ferramentas valor_na_reta, distancia_orientada,
+     distancia_ponto_reta, pe_da_perpendicular, simetrico_em_relacao_a_reta,
+     distancia_entre_paralelas, bissetrizes, bissetriz_interna, incentro,
+     raio_inscrito
 """
 
 # ==================================================================================
@@ -1453,6 +1457,47 @@ def desenhar_paralelogramo_dos_vetores(
     return fig
 
 
+def desenhar_distancia(
+    fig: go.Figure,
+    p: Ponto,
+    pe: Ponto,
+    rotulo: str | None = None,
+    cor: str | None = None,
+) -> go.Figure:
+    """Desenha a "cota" da distância de um ponto P até uma reta: o segmento tracejado
+    de P até o pé da perpendicular, com um rótulo no meio e o pé marcado.
+
+    Atenção: esta função NÃO calcula nada. Quem calcula o pé da perpendicular (e a
+    distância escrita no rótulo) é o notebook. O ângulo reto no pé também não é
+    desenhado aqui: use `desenhar_angulo_reto` depois de conferir que o segmento é
+    mesmo perpendicular à reta.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        p: o ponto P, como (x, y).
+        pe: o pé da perpendicular, já calculado, como (x, y).
+        rotulo: texto escrito no meio do segmento, por exemplo "d = 9" (opcional).
+        cor: cor do segmento, do rótulo e do pé. Se não for informada, usa
+            CORES["destaque"].
+
+    Retorna:
+        A mesma figura, com a cota desenhada. Se P e o pé forem o mesmo ponto (P está
+        na reta, distância zero), só o pé é marcado.
+
+    Exemplo:
+        >>> fig = desenhar_distancia(fig, (7, 9), (1.6, 1.8), rotulo="d = 9")
+    """
+    inicio, fim = _como_ponto_2d(p), _como_ponto_2d(pe)
+    cor = cor or CORES["destaque"]
+    if not _eh_nulo(fim - inicio):
+        fig = desenhar_segmento(
+            fig, inicio, fim, rotulo=rotulo, cor=cor, espessura=2.5, tracejado=True
+        )
+    # O pé ganha um marcador menor que o dos pontos comuns. Ao passar o mouse, ele
+    # mostra as coordenadas do pé, para conferir a conta no gráfico.
+    return desenhar_ponto(fig, fim, cor=cor, tamanho=6)
+
+
 # --- Textos de equações ---
 # Estas funções só ESCREVEM equações de um jeito limpo (sem "+ −", sem "1x", sem
 # "0y"). Elas não fazem nenhuma conta de geometria: podem ser usadas em qualquer
@@ -2353,8 +2398,9 @@ def ponto_da_reta(reta: Reta) -> np.ndarray:
     Deduzida no notebook 04 (Equações da reta).
 
     O ponto escolhido é o mais perto da origem: −c/(a² + b²)·(a, b). Ele está na
-    reta porque a·(−c·a) + b·(−c·b) = −c·(a² + b²), e somando c dá zero. (Por que
-    ele é o mais perto da origem fica para o notebook 06.)
+    reta porque a·(−c·a) + b·(−c·b) = −c·(a² + b²), e somando c dá zero. Ele é o
+    mais perto da origem porque é o pé da perpendicular baixada da origem até a reta
+    (veja `pe_da_perpendicular`, do notebook 06, com P = (0, 0)).
 
     Parâmetros:
         reta: a tupla (a, b, c).
@@ -2624,3 +2670,314 @@ def tres_retas_concorrentes(
         return False
     pares = [(r, s), (r, t), (s, t)]
     return any(posicao_relativa(p1, p2, tolerancia) == "concorrentes" for p1, p2 in pares)
+
+
+# --- Distância de ponto a reta (notebook 06) ---
+# Tudo sai de um único número: o valor de ax + by + c no ponto P. Dividido por
+# √(a² + b²), ele é a distância com sinal; dividido por a² + b² e multiplicado pelo
+# normal (a, b), ele é o caminho de P até a reta.
+def valor_na_reta(p: Ponto, reta: Reta) -> float:
+    """Substitui o ponto P na equação geral: devolve a·x_P + b·y_P + c.
+
+    Deduzida no notebook 06 (Distância de ponto a reta e aplicações).
+
+    O valor é zero quando P está na reta. O sinal diz de que lado da reta P está:
+    positivo do lado para onde o vetor normal (a, b) aponta, negativo do outro lado.
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        O número a·x_P + b·y_P + c.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> valor_na_reta((7, 9), (3, 4, -12))
+        45.0
+    """
+    a, b, c = _como_reta(reta)
+    x, y = _como_ponto_2d(p)
+    return float(a * x + b * y + c)
+
+
+def distancia_orientada(p: Ponto, reta: Reta) -> float:
+    """Calcula a distância COM SINAL do ponto P à reta ax + by + c = 0.
+
+    Deduzida no notebook 06 (Distância de ponto a reta e aplicações).
+
+    É (a·x_P + b·y_P + c) / √(a² + b²): o comprimento da projeção de QP (com Q
+    qualquer ponto da reta) sobre o vetor normal. Positiva do lado para onde (a, b)
+    aponta, negativa do outro lado e zero na reta.
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        A distância orientada.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> distancia_orientada((7, 9), (4, -3, -9))
+        -1.6
+    """
+    a, b, _ = _como_reta(reta)
+    return valor_na_reta(p, reta) / math.hypot(a, b)
+
+
+def distancia_ponto_reta(p: Ponto, reta: Reta) -> float:
+    """Calcula a distância do ponto P à reta ax + by + c = 0.
+
+    Deduzida no notebook 06 (Distância de ponto a reta e aplicações).
+
+    d(P, r) = |a·x_P + b·y_P + c| / √(a² + b²). Não depende da escala da equação:
+    multiplicar a equação por um número multiplica o numerador e o denominador pelo
+    mesmo fator (em módulo).
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        A distância, um número maior ou igual a zero.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> distancia_ponto_reta((7, 9), (3, 4, -12))
+        9.0
+    """
+    return abs(distancia_orientada(p, reta))
+
+
+def pe_da_perpendicular(p: Ponto, reta: Reta) -> np.ndarray:
+    """Encontra o pé da perpendicular baixada de P sobre a reta: o ponto da reta mais
+    próximo de P.
+
+    Deduzida no notebook 06 (Distância de ponto a reta e aplicações).
+
+    H = P − (a·x_P + b·y_P + c) / (a² + b²) · (a, b): andar de P, contra o normal, a
+    quantidade certa para cair na reta. Se P já estiver na reta, H = P.
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        O pé H, como array do NumPy.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> pe_da_perpendicular((7, 9), (3, 4, -12))
+        array([1.6, 1.8])
+    """
+    a, b, _ = _como_reta(reta)
+    passo = valor_na_reta(p, reta) / (a**2 + b**2)
+    return _como_ponto_2d(p) - passo * np.array([a, b]) + 0.0
+
+
+def simetrico_em_relacao_a_reta(p: Ponto, reta: Reta) -> np.ndarray:
+    """Encontra o simétrico P' do ponto P em relação à reta (o reflexo de P num
+    espelho colocado sobre a reta).
+
+    Deduzida no notebook 06 (Distância de ponto a reta e aplicações).
+
+    A reta é a mediatriz de PP': o pé H é o ponto médio de PP', então P' = 2H − P,
+    ou seja, P' = P − 2 · (a·x_P + b·y_P + c) / (a² + b²) · (a, b).
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        reta: a tupla (a, b, c).
+
+    Retorna:
+        O simétrico P', como array do NumPy.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> simetrico_em_relacao_a_reta((4, 2), (1, -1, 0))
+        array([2., 4.])
+    """
+    return 2 * pe_da_perpendicular(p, reta) - _como_ponto_2d(p) + 0.0
+
+
+def distancia_entre_paralelas(r: Reta, s: Reta) -> float:
+    """Calcula a distância entre duas retas paralelas (ou coincidentes: zero).
+
+    Deduzida no notebook 06 (Distância de ponto a reta e aplicações).
+
+    Pega um ponto de r e calcula a distância dele até s. Assim a conta não depende
+    da escala das equações (o atalho |c1 − c2| / √(a² + b²) exige equações com os
+    mesmos a e b).
+
+    Parâmetros:
+        r: a primeira reta, (a1, b1, c1).
+        s: a segunda reta, (a2, b2, c2).
+
+    Retorna:
+        A distância entre as retas, um número maior ou igual a zero.
+
+    Levanta:
+        ValueError: se as retas forem concorrentes, ou se alguma das tuplas tiver
+            a = 0 e b = 0.
+
+    Exemplo:
+        >>> distancia_entre_paralelas((6, -8, 5), (3, -4, -10))
+        2.5
+    """
+    posicao = posicao_relativa(r, s)
+    if posicao == "concorrentes":
+        raise ValueError(
+            "As retas são concorrentes: a distância entre elas é zero no ponto de "
+            "cruzamento, e não há uma 'distância entre retas'."
+        )
+    if posicao == "coincidentes":
+        return 0.0
+    return distancia_ponto_reta(ponto_da_reta(r), s)
+
+
+def bissetrizes(r: Reta, s: Reta) -> tuple[tuple[float, float, float], ...]:
+    """Encontra as duas bissetrizes dos ângulos formados por duas retas concorrentes.
+
+    Deduzida no notebook 06 (Distância de ponto a reta e aplicações).
+
+    A bissetriz é o lugar geométrico dos pontos à mesma distância das duas retas:
+    (a1·x + b1·y + c1) / √(a1² + b1²) = ± (a2·x + b2·y + c2) / √(a2² + b2²).
+    Cada equação é dividida pelo módulo do seu normal; a soma e a diferença dão as
+    duas bissetrizes, que são perpendiculares entre si.
+
+    Parâmetros:
+        r: a primeira reta, (a1, b1, c1).
+        s: a segunda reta, (a2, b2, c2).
+
+    Retorna:
+        Uma tupla com as duas bissetrizes, cada uma como (a, b, c): primeiro a do
+        sinal "+" (r − s = 0 depois de dividir), depois a do sinal "−" (r + s = 0).
+
+    Levanta:
+        ValueError: se as retas forem paralelas ou coincidentes (não formam ângulo),
+            ou se alguma das tuplas tiver a = 0 e b = 0.
+
+    Exemplo:
+        >>> b1, b2 = bissetrizes((3, 4, -12), (4, -3, -9))
+        >>> mesma_reta(b1, (-1, 7, -3)), mesma_reta(b2, (7, 1, -21))
+        (True, True)
+    """
+    if posicao_relativa(r, s) != "concorrentes":
+        raise ValueError(
+            "As retas não são concorrentes (são paralelas ou coincidentes): elas não "
+            "formam ângulo, então não há bissetrizes."
+        )
+    a1, b1, c1 = _como_reta(r)
+    a2, b2, c2 = _como_reta(s)
+    u = np.array([a1, b1, c1]) / math.hypot(a1, b1)   # r dividida pelo módulo do normal
+    v = np.array([a2, b2, c2]) / math.hypot(a2, b2)   # s dividida pelo módulo do normal
+    com_mais = u - v      # r/|n1| = + s/|n2|
+    com_menos = u + v     # r/|n1| = − s/|n2|
+    return (
+        tuple(float(numero) + 0.0 for numero in com_mais),
+        tuple(float(numero) + 0.0 for numero in com_menos),
+    )
+
+
+def bissetriz_interna(a: Ponto, b: Ponto, c: Ponto) -> tuple[float, float, float]:
+    """Encontra a bissetriz interna do ângulo do triângulo ABC no vértice A.
+
+    Deduzida no notebook 06 (Distância de ponto a reta e aplicações).
+
+    A reta passa por A com vetor diretor w = (versor de AB) + (versor de AC): os dois
+    versores têm comprimento 1 e formam um losango, cuja diagonal divide o ângulo ao
+    meio (módulo 04, 0409a).
+
+    Parâmetros:
+        a: o vértice A, como (x, y), onde fica o ângulo.
+        b: o vértice B, como (x, y).
+        c: o vértice C, como (x, y).
+
+    Retorna:
+        A tupla (a, b, c) da bissetriz interna em A.
+
+    Levanta:
+        ValueError: se os três pontos estiverem alinhados (não há triângulo).
+
+    Exemplo:
+        >>> bissetriz_interna((0, 0), (6, 0), (0, 8))
+        (-1.0, 1.0, 0.0)
+    """
+    if estao_alinhados(a, b, c):
+        raise ValueError(
+            "Os três pontos estão alinhados: não formam triângulo, então não há "
+            "bissetriz interna."
+        )
+    w = versor(vetor(a, b)) + versor(vetor(a, c))
+    # O "+ 0.0" transforma um −0.0 em 0.0.
+    return tuple(numero + 0.0 for numero in reta_por_ponto_e_diretor(a, w))
+
+
+def incentro(a: Ponto, b: Ponto, c: Ponto) -> np.ndarray:
+    """Calcula o incentro I do triângulo ABC: o encontro das bissetrizes internas e o
+    centro da circunferência inscrita.
+
+    Deduzida no notebook 06 (Distância de ponto a reta e aplicações).
+
+    I é a média dos vértices com pesos iguais aos lados opostos:
+    I = (|BC|·A + |AC|·B + |AB|·C) / (|BC| + |AC| + |AB|).
+
+    Parâmetros:
+        a: o vértice A, como (x, y).
+        b: o vértice B, como (x, y).
+        c: o vértice C, como (x, y).
+
+    Retorna:
+        O incentro, como array do NumPy.
+
+    Levanta:
+        ValueError: se os três pontos estiverem alinhados (não há triângulo).
+
+    Exemplo:
+        >>> incentro((0, 0), (6, 0), (0, 8))
+        array([2., 2.])
+    """
+    if estao_alinhados(a, b, c):
+        raise ValueError(
+            "Os três pontos estão alinhados: não formam triângulo, então não há "
+            "incentro."
+        )
+    pa, pb, pc = _como_ponto_2d(a), _como_ponto_2d(b), _como_ponto_2d(c)
+    lado_a, lado_b, lado_c = distancia(pb, pc), distancia(pa, pc), distancia(pa, pb)
+    soma = lado_a + lado_b + lado_c
+    return (lado_a * pa + lado_b * pb + lado_c * pc) / soma + 0.0
+
+
+def raio_inscrito(a: Ponto, b: Ponto, c: Ponto) -> float:
+    """Calcula o raio da circunferência inscrita no triângulo ABC.
+
+    Deduzida no notebook 06 (Distância de ponto a reta e aplicações).
+
+    É a distância do incentro a qualquer um dos lados (aqui, ao lado AB).
+
+    Parâmetros:
+        a: o vértice A, como (x, y).
+        b: o vértice B, como (x, y).
+        c: o vértice C, como (x, y).
+
+    Retorna:
+        O raio inscrito, um número positivo.
+
+    Levanta:
+        ValueError: se os três pontos estiverem alinhados (não há triângulo).
+
+    Exemplo:
+        >>> raio_inscrito((0, 0), (6, 0), (0, 8))
+        2.0
+    """
+    return distancia_ponto_reta(incentro(a, b, c), reta_por_dois_pontos(a, b))
