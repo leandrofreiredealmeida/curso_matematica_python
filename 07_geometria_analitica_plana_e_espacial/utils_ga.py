@@ -63,6 +63,9 @@ v6 — notebook 06: desenhar_distancia; ferramentas valor_na_reta, distancia_ori
      distancia_ponto_reta, pe_da_perpendicular, simetrico_em_relacao_a_reta,
      distancia_entre_paralelas, bissetrizes, bissetriz_interna, incentro,
      raio_inscrito
+v7 — notebook 07: desenhar_mascara, desenhar_fronteira; ferramentas satisfaz,
+     satisfaz_todas, ordenar_anti_horario, vertices_da_regiao, regiao_limitada,
+     otimizar_linear
 """
 
 # ==================================================================================
@@ -84,6 +87,13 @@ Ponto: TypeAlias = Sequence[float] | np.ndarray
 # Uma reta do plano é guardada como a tupla (a, b, c) da equação geral
 # ax + by + c = 0 (notebook 04). Tuplas proporcionais são a MESMA reta.
 Reta: TypeAlias = Sequence[float]
+
+# Uma inequação do 1º grau em duas variáveis é guardada como a tupla
+# (a, b, c, sinal), que significa "ax + by + c sinal 0" (notebook 07). O sinal é uma
+# das strings "<", "<=", ">" ou ">=". Por exemplo, x + 2y ≤ 16 é (1, 2, -16, "<=").
+# Um sistema de inequações é uma lista dessas tuplas.
+Inequacao: TypeAlias = tuple[float, float, float, str]
+_SINAIS = ("<", "<=", ">", ">=")
 
 # O sinal de menos dos textos de equações: o "−" tipográfico, mais longo que o "-".
 _MENOS = "−"
@@ -274,6 +284,33 @@ def _como_reta(reta: Reta) -> tuple[float, float, float]:
     if abs(a) < TOLERANCIA and abs(b) < TOLERANCIA:
         raise ValueError("Com a = 0 e b = 0, a equação não representa uma reta.")
     return a, b, c
+
+
+def _como_inequacao(inequacao: Inequacao) -> tuple[float, float, float, str]:
+    """Confere que a inequação é uma tupla (a, b, c, sinal) válida e devolve as partes.
+
+    Aqui a = b = 0 é aceito: "0x + 0y + c sinal 0" não tem reta de fronteira, mas
+    ainda é uma inequação (sempre verdadeira ou sempre falsa, conforme o c).
+    """
+    try:
+        a, b, c, sinal = inequacao
+        a, b, c = float(a), float(b), float(c)
+    except (TypeError, ValueError):
+        raise ValueError(
+            "Uma inequação é guardada como a tupla (a, b, c, sinal), que significa "
+            f"ax + by + c sinal 0, mas recebi {inequacao!r}."
+        ) from None
+    if sinal not in _SINAIS:
+        raise ValueError(
+            f'O sinal da inequação precisa ser "<", "<=", ">" ou ">=", mas recebi {sinal!r}.'
+        )
+    return a, b, c, sinal
+
+
+def _tem_fronteira(inequacao: Inequacao) -> bool:
+    """Diz se a inequação tem uma reta de fronteira (a e b não são os dois zero)."""
+    a, b, _, _ = _como_inequacao(inequacao)
+    return abs(a) >= TOLERANCIA or abs(b) >= TOLERANCIA
 
 
 def _formatar_ponto(rotulo: str | None, ponto: Ponto) -> str:
@@ -1496,6 +1533,119 @@ def desenhar_distancia(
     # O pé ganha um marcador menor que o dos pontos comuns. Ao passar o mouse, ele
     # mostra as coordenadas do pé, para conferir a conta no gráfico.
     return desenhar_ponto(fig, fim, cor=cor, tamanho=6)
+
+
+def desenhar_mascara(
+    fig: go.Figure,
+    xs: Sequence[float] | np.ndarray,
+    ys: Sequence[float] | np.ndarray,
+    mascara: np.ndarray,
+    cor: str | None = None,
+    opacidade: float = 0.25,
+) -> go.Figure:
+    """Pinta, numa grade de pontos, os pontos que "passaram num teste".
+
+    Imagine o plano coberto por uma grade fina de pontos. Para cada ponto, alguém
+    (o notebook) decide True ou False: por exemplo, "este ponto satisfaz a
+    inequação?". Esta função só PINTA os pontos True com uma cor semitransparente;
+    os pontos False ficam sem cor. Ela não decide nada: quem calcula a máscara é
+    você.
+
+    Cada ponto da grade vira um pequeno retângulo colorido, e a pintura é colocada
+    ATRÁS dos outros desenhos da figura, para não cobrir pontos, retas e rótulos.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        xs: as abscissas da grade, em ordem crescente (um vetor de números).
+        ys: as ordenadas da grade, em ordem crescente.
+        mascara: uma matriz de True/False com len(ys) linhas e len(xs) colunas.
+            mascara[i][j] diz se o ponto (xs[j], ys[i]) passou no teste (as LINHAS
+            correspondem aos y, como em `np.meshgrid(xs, ys)`).
+        cor: cor da pintura. Se não for informada, usa CORES["plano"].
+        opacidade: opacidade da pintura, de 0 a 1.
+
+    Retorna:
+        A mesma figura, com os pontos True pintados.
+
+    Levanta:
+        ValueError: se o formato da máscara não combinar com os tamanhos de xs e ys.
+
+    Exemplo:
+        >>> xs = np.linspace(-6, 6, 121)
+        >>> ys = np.linspace(-6, 6, 121)
+        >>> X, Y = np.meshgrid(xs, ys)
+        >>> fig = desenhar_mascara(fig, xs, ys, X + 2 * Y - 4 <= 0)
+    """
+    xs = np.asarray(xs, dtype=float)
+    ys = np.asarray(ys, dtype=float)
+    mascara = np.asarray(mascara, dtype=bool)
+    if mascara.shape != (len(ys), len(xs)):
+        raise ValueError(
+            f"A máscara precisa ter {len(ys)} linhas (uma para cada y) e {len(xs)} "
+            f"colunas (uma para cada x), mas tem o formato {mascara.shape}."
+        )
+    cor = cor or CORES["plano"]
+    # Um "mapa de calor" pinta cada ponto da grade com uma cor que depende de um
+    # número. Aqui o número é 0 (False) ou 1 (True): o 0 vira transparente e o 1 vira
+    # a cor escolhida.
+    fig.add_trace(
+        go.Heatmap(
+            x=xs, y=ys, z=mascara.astype(int),
+            zmin=0, zmax=1,
+            colorscale=[[0, "rgba(0, 0, 0, 0)"], [1, _cor_transparente(cor, opacidade)]],
+            showscale=False,
+            hoverinfo="skip",
+        )
+    )
+    # O Plotly desenha os elementos na ordem em que aparecem na lista: o último por
+    # cima. Movemos a pintura para o começo da lista, para ela ficar atrás de tudo.
+    fig.data = (fig.data[-1],) + fig.data[:-1]
+    return fig
+
+
+def desenhar_fronteira(
+    fig: go.Figure,
+    reta: Reta,
+    estrita: bool = False,
+    rotulo: str | None = None,
+    cor: str | None = None,
+    mostrar_equacao: bool = False,
+    espessura: float = 2.5,
+) -> go.Figure:
+    """Desenha a reta de fronteira de um semiplano: contínua ou tracejada.
+
+    É a reta ax + by + c = 0 de uma inequação. A convenção é a mesma das bolinhas
+    cheias e vazias na reta numérica:
+    - desigualdade com igualdade (≤ ou ≥): a reta FAZ parte da solução, e a linha é
+      contínua (estrita=False);
+    - desigualdade estrita (< ou >): a reta NÃO faz parte da solução, e a linha é
+      tracejada (estrita=True).
+
+    Por dentro, chama `desenhar_reta_da_equacao`. Pode ser usada já no notebook 07.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        reta: a tupla (a, b, c) da fronteira, com a e b não ambos nulos.
+        estrita: True para "<" ou ">" (tracejada); False para "<=" ou ">=" (contínua).
+        rotulo: nome da fronteira, por exemplo "latas" (opcional).
+        cor: cor da reta. Se não for informada, usa CORES["reta"].
+        mostrar_equacao: se True, o texto perto da borda inclui a equação geral.
+        espessura: espessura da linha.
+
+    Retorna:
+        A mesma figura, com a fronteira desenhada.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> fig = desenhar_fronteira(fig, (1, 2, -16), rotulo="horas")
+        >>> fig = desenhar_fronteira(fig, (3, 4, -22), estrita=True)
+    """
+    return desenhar_reta_da_equacao(
+        fig, reta, rotulo=rotulo, cor=cor, espessura=espessura, tracejado=estrita,
+        mostrar_equacao=mostrar_equacao,
+    )
 
 
 # --- Textos de equações ---
@@ -2981,3 +3131,250 @@ def raio_inscrito(a: Ponto, b: Ponto, c: Ponto) -> float:
         2.0
     """
     return distancia_ponto_reta(incentro(a, b, c), reta_por_dois_pontos(a, b))
+
+
+# --- Inequações, regiões e programação linear (notebook 07) ---
+# Uma inequação (a, b, c, sinal) é um semiplano: um dos lados da reta ax + by + c = 0.
+# Um sistema (lista de inequações) é a interseção dos semiplanos: uma região convexa.
+# Os cantos da região são interseções de pares de fronteiras que satisfazem tudo.
+def satisfaz(p: Ponto, inequacao: Inequacao, tolerancia: float = TOLERANCIA) -> bool:
+    """Diz se o ponto P satisfaz a inequação ax + by + c sinal 0.
+
+    Deduzida no notebook 07 (Inequações, regiões e programação linear).
+
+    É o "ponto-teste": substitui P em ax + by + c e compara o valor com zero. Por
+    causa dos erros de arredondamento, um valor a menos de `tolerancia` de zero
+    conta como zero (P está na fronteira). Assim, nas desigualdades com igualdade
+    (≤, ≥), um ponto da fronteira calculado com pequenos erros é aceito; nas
+    estritas (<, >), ele é recusado.
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        inequacao: a tupla (a, b, c, sinal), com sinal "<", "<=", ">" ou ">=".
+        tolerancia: quão perto de zero um valor precisa estar para contar como zero.
+
+    Retorna:
+        True se P satisfaz a inequação; False caso contrário.
+
+    Levanta:
+        ValueError: se a inequação não estiver no formato (a, b, c, sinal).
+
+    Exemplo:
+        >>> satisfaz((4, 6), (1, 2, -16, "<="))
+        True
+        >>> satisfaz((4, 6), (1, 2, -16, "<"))
+        False
+    """
+    a, b, c, sinal = _como_inequacao(inequacao)
+    x, y = _como_ponto_2d(p)
+    # Não usamos valor_na_reta aqui porque a inequação pode ter a = b = 0 (sem reta).
+    valor = a * x + b * y + c
+    if sinal == "<":
+        return bool(valor < -tolerancia)
+    if sinal == "<=":
+        return bool(valor <= tolerancia)
+    if sinal == ">":
+        return bool(valor > tolerancia)
+    return bool(valor >= -tolerancia)   # sinal == ">="
+
+
+def satisfaz_todas(
+    p: Ponto, sistema: Sequence[Inequacao], tolerancia: float = TOLERANCIA
+) -> bool:
+    """Diz se o ponto P satisfaz TODAS as inequações de um sistema.
+
+    Deduzida no notebook 07 (Inequações, regiões e programação linear).
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        sistema: a lista de inequações, cada uma como (a, b, c, sinal).
+        tolerancia: a mesma de `satisfaz`.
+
+    Retorna:
+        True se P satisfaz todas; False se falha em pelo menos uma. Um sistema sem
+        inequações é satisfeito por todos os pontos.
+
+    Exemplo:
+        >>> satisfaz_todas((2, 3), [(1, 1, -10, "<="), (1, 0, 0, ">=")])
+        True
+    """
+    return all(satisfaz(p, inequacao, tolerancia) for inequacao in sistema)
+
+
+def ordenar_anti_horario(pontos: Sequence[Ponto]) -> list[np.ndarray]:
+    """Ordena pontos no sentido anti-horário, pelo ângulo em volta do centro deles.
+
+    Deduzida no notebook 07 (Inequações, regiões e programação linear).
+
+    O "centro" é a média dos pontos (o centroide). Para cada ponto, calculamos com
+    math.atan2 o ângulo da direção que vai do centro até ele (notebook 03) e
+    ordenamos do menor ângulo para o maior. Funciona para os vértices de um polígono
+    CONVEXO (como uma região de inequações), dados em qualquer ordem.
+
+    Parâmetros:
+        pontos: a lista de pontos, cada um como (x, y).
+
+    Retorna:
+        Uma nova lista com os mesmos pontos (como arrays do NumPy), em ordem
+        anti-horária, começando pelo de menor ângulo (entre −180° e 180°).
+
+    Exemplo:
+        >>> ordenar_anti_horario([(0, 0), (0, 2), (2, 0), (2, 2)])
+        [array([0., 0.]), array([2., 0.]), array([2., 2.]), array([0., 2.])]
+    """
+    lista = [_como_ponto_2d(ponto) for ponto in pontos]
+    if len(lista) < 2:
+        return lista
+    centro = np.mean(lista, axis=0)
+    return sorted(lista, key=lambda ponto: math.atan2(ponto[1] - centro[1],
+                                                      ponto[0] - centro[0]))
+
+
+def vertices_da_regiao(
+    sistema: Sequence[Inequacao], tolerancia: float = TOLERANCIA
+) -> list[np.ndarray]:
+    """Encontra os vértices (cantos) da região de um sistema de inequações.
+
+    Deduzida no notebook 07 (Inequações, regiões e programação linear).
+
+    O algoritmo:
+    1. para cada par de fronteiras, calcula a interseção (se forem concorrentes);
+    2. fica só com as interseções que satisfazem todas as inequações;
+    3. remove os repetidos (três fronteiras podem passar pelo mesmo canto);
+    4. ordena os vértices no sentido anti-horário (`ordenar_anti_horario`).
+
+    Os vértices ficam nas fronteiras. Por isso, no passo 2, as desigualdades estritas
+    (< e >) são testadas como se incluíssem a igualdade: os cantos de uma região
+    aberta são os mesmos da região fechada correspondente.
+
+    Atenção: a função só faz sentido para regiões LIMITADAS (polígonos convexos).
+    Numa região ilimitada, ela devolve só os cantos que existem, e eles não formam um
+    polígono fechado. Use `regiao_limitada` para conferir antes.
+
+    Parâmetros:
+        sistema: a lista de inequações, cada uma como (a, b, c, sinal).
+        tolerancia: a tolerância dos testes (relativa ao tamanho das coordenadas).
+
+    Retorna:
+        A lista de vértices (arrays do NumPy, sem −0.0), em ordem anti-horária. Lista
+        vazia se a região for vazia ou não tiver vértices (por exemplo, uma faixa).
+
+    Exemplo:
+        >>> vertices_da_regiao([(1, 0, 0, ">="), (0, 1, 0, ">="), (1, 1, -4, "<=")])
+        [array([0., 0.]), array([4., 0.]), array([0., 4.])]
+    """
+    # Versão "fechada" do sistema: < vira <= e > vira >=.
+    fechado = [(*_como_inequacao(ineq)[:3], _como_inequacao(ineq)[3][0] + "=")
+               for ineq in sistema]
+    fronteiras = [ineq[:3] for ineq in fechado if _tem_fronteira(ineq)]
+    vertices: list[np.ndarray] = []
+    for i in range(len(fronteiras)):
+        for j in range(i + 1, len(fronteiras)):
+            ponto = intersecao_retas(fronteiras[i], fronteiras[j])
+            if ponto is None:
+                continue   # fronteiras paralelas ou coincidentes: não há canto
+            # A tolerância cresce com o tamanho das coordenadas, porque os erros de
+            # arredondamento também crescem.
+            escala = 1 + float(np.max(np.abs(ponto)))
+            if not satisfaz_todas(ponto, fechado, tolerancia * escala):
+                continue   # a interseção cai fora da região
+            repetido = any(
+                np.allclose(ponto, outro, rtol=0, atol=1e-7 * escala) for outro in vertices
+            )
+            if not repetido:
+                vertices.append(ponto + 0.0)   # o "+ 0.0" troca −0.0 por 0.0
+    return [v + 0.0 for v in ordenar_anti_horario(vertices)]
+
+
+def _vertices_na_caixa(sistema: Sequence[Inequacao], raio: float) -> list[np.ndarray]:
+    """Vértices do sistema cortado pela caixa |x| ≤ raio, |y| ≤ raio."""
+    caixa = [(1, 0, -raio, "<="), (1, 0, raio, ">="), (0, 1, -raio, "<="),
+             (0, 1, raio, ">=")]
+    return vertices_da_regiao(list(sistema) + caixa)
+
+
+def _toca_a_caixa(vertices: Sequence[np.ndarray], raio: float) -> bool:
+    """Diz se algum vértice está na borda da caixa |x| ≤ raio, |y| ≤ raio."""
+    return any(
+        math.isclose(abs(coordenada), raio, rel_tol=1e-9)
+        for vertice in vertices for coordenada in vertice
+    )
+
+
+def regiao_limitada(sistema: Sequence[Inequacao], raio: float = 1e6) -> bool:
+    """Diz se a região de um sistema de inequações é limitada (cabe numa caixa).
+
+    Deduzida no notebook 07 (Inequações, regiões e programação linear).
+
+    O truque: acrescentar ao sistema as quatro inequações de uma caixa enorme,
+    |x| ≤ raio e |y| ≤ raio. A região cortada pela caixa é sempre limitada, e os
+    vértices dela podem ser calculados. Se algum vértice cair na borda da caixa, é a
+    caixa que está segurando a região: a região original era ilimitada.
+
+    Parâmetros:
+        sistema: a lista de inequações, cada uma como (a, b, c, sinal).
+        raio: metade do lado da caixa. Precisa ser maior que as coordenadas dos
+            vértices da região.
+
+    Retorna:
+        True se a região é limitada; False se ela se estende para o infinito. Uma
+        região vazia conta como limitada (o conjunto vazio cabe em qualquer caixa):
+        para saber se ela é vazia, use `vertices_da_regiao`.
+
+    Exemplo:
+        >>> regiao_limitada([(1, 0, 0, ">="), (0, 1, 0, ">="), (1, 1, -3, ">=")])
+        False
+    """
+    return not _toca_a_caixa(_vertices_na_caixa(sistema, raio), raio)
+
+
+def otimizar_linear(
+    p: float, q: float, sistema: Sequence[Inequacao], objetivo: str = "max"
+) -> dict[str, float | list[np.ndarray]]:
+    """Encontra o maior (ou o menor) valor de L = px + qy na região de um sistema.
+
+    Deduzida no notebook 07 (Inequações, regiões e programação linear).
+
+    Pelo teorema fundamental da programação linear, numa região limitada e não vazia
+    o ótimo de L é atingido em vértices: basta calcular L em cada vértice e
+    comparar. Se a reta de nível px + qy = ótimo for paralela a um lado da região,
+    os dois vértices desse lado empatam (e todos os pontos do lado também são
+    ótimos).
+
+    Parâmetros:
+        p: o coeficiente de x na função objetivo.
+        q: o coeficiente de y na função objetivo.
+        sistema: a lista de inequações, cada uma como (a, b, c, sinal).
+        objetivo: "max" para maximizar ou "min" para minimizar.
+
+    Retorna:
+        Um dicionário {"valor": ..., "pontos": [...]}: o valor ótimo de L e a lista
+        dos vértices (arrays do NumPy) onde ele é atingido.
+
+    Levanta:
+        ValueError: se o objetivo não for "max" nem "min"; se a região for vazia; ou
+            se a região for ilimitada (aí o ótimo pode não existir).
+
+    Exemplo:
+        >>> otimizar_linear(5, 6, [(1, 1, -10, "<="), (1, 2, -16, "<="),
+        ...                        (1, 0, -8, "<="), (1, 0, 0, ">="), (0, 1, 0, ">=")])
+        {'valor': 56.0, 'pontos': [array([4., 6.])]}
+    """
+    if objetivo not in ("max", "min"):
+        raise ValueError('O objetivo precisa ser "max" (maximizar) ou "min" (minimizar).')
+    raio = 1e6
+    na_caixa = _vertices_na_caixa(sistema, raio)
+    if not na_caixa:
+        raise ValueError("A região é vazia: não há ponto para otimizar.")
+    if _toca_a_caixa(na_caixa, raio):
+        raise ValueError(
+            "A região é ilimitada: o ótimo pode não existir (a reta de nível pode andar "
+            "para sempre sem sair da região). Analise o problema com as retas de nível."
+        )
+    vertices = vertices_da_regiao(sistema)
+    valores = [p * v[0] + q * v[1] for v in vertices]
+    otimo = max(valores) if objetivo == "max" else min(valores)
+    escala = 1 + max(abs(valor) for valor in valores)
+    pontos = [v for v, valor in zip(vertices, valores)
+              if math.isclose(valor, otimo, abs_tol=1e-9 * escala)]
+    return {"valor": float(otimo) + 0.0, "pontos": pontos}
