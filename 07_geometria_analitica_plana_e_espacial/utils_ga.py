@@ -66,6 +66,12 @@ v6 — notebook 06: desenhar_distancia; ferramentas valor_na_reta, distancia_ori
 v7 — notebook 07: desenhar_mascara, desenhar_fronteira; ferramentas satisfaz,
      satisfaz_todas, ordenar_anti_horario, vertices_da_regiao, regiao_limitada,
      otimizar_linear
+v8 — notebook 08: desenhar_circunferencia, texto_equacao_circunferencia_reduzida,
+     texto_equacao_circunferencia_geral; desenhar_circulo_de_alcance passa a usar
+     desenhar_circunferencia; ferramentas circunferencia_para_geral,
+     circunferencia_da_geral, classificar_equacao_circunferencia,
+     pertence_a_circunferencia, circunferencia_por_diametro,
+     circunferencia_por_tres_pontos, ponto_da_circunferencia
 """
 
 # ==================================================================================
@@ -94,6 +100,11 @@ Reta: TypeAlias = Sequence[float]
 # Um sistema de inequações é uma lista dessas tuplas.
 Inequacao: TypeAlias = tuple[float, float, float, str]
 _SINAIS = ("<", "<=", ">", ">=")
+
+# Uma circunferência é guardada como a tupla (centro, raio), por exemplo ((2, -1), 3)
+# (notebook 08). Os coeficientes da equação geral x² + y² + Dx + Ey + F = 0 são a
+# tupla (D, E, F).
+Circunferencia: TypeAlias = tuple[Ponto, float]
 
 # O sinal de menos dos textos de equações: o "−" tipográfico, mais longo que o "-".
 _MENOS = "−"
@@ -371,8 +382,8 @@ def _pontos_da_circunferencia(
     circunferência (o último repete o primeiro, para a linha se fechar).
 
     A conta usa seno e cosseno, como no ciclo trigonométrico (módulo 05): o ponto do
-    ângulo t é (cx + r·cos t, cy + r·sen t). A equação da circunferência será
-    estudada no notebook 08.
+    ângulo t é (cx + r·cos t, cy + r·sen t). São as equações paramétricas da
+    circunferência, estudadas no notebook 08.
     """
     cx, cy = _como_ponto_2d(centro)
     t = np.linspace(0, 2 * np.pi, quantidade + 1)
@@ -1183,8 +1194,8 @@ def desenhar_circulo_de_alcance(
 ) -> go.Figure:
     """Desenha um disco semitransparente com borda: a região de alcance de alguém.
 
-    A equação da circunferência será estudada no notebook 08. Aqui ela é usada apenas
-    para desenhar.
+    Hoje é um atalho para `desenhar_circunferencia` com `preenchido=True` (as
+    equações da circunferência são estudadas no notebook 08).
 
     Parâmetros:
         fig: a figura.
@@ -1202,21 +1213,91 @@ def desenhar_circulo_de_alcance(
     Exemplo:
         >>> fig = desenhar_circulo_de_alcance(fig, (6, 4), 3)
     """
+    return desenhar_circunferencia(
+        fig, centro, raio, cor=cor or CORES["alcance"], espessura=2, preenchido=True,
+        opacidade=opacidade, mostrar_centro=False, informar_ao_passar_o_mouse=False,
+    )
+
+
+def desenhar_circunferencia(
+    fig: go.Figure,
+    centro: Ponto,
+    raio: float,
+    rotulo: str | None = None,
+    cor: str | None = None,
+    espessura: float = 2,
+    tracejado: bool = False,
+    preenchido: bool = False,
+    opacidade: float = 0.15,
+    mostrar_centro: bool = True,
+    mostrar_equacao: bool = False,
+    informar_ao_passar_o_mouse: bool = True,
+) -> go.Figure:
+    """Desenha a circunferência de centro e raio dados.
+
+    O computador não sabe desenhar curvas: ele liga 200 pontos da circunferência com
+    segmentos bem curtos. Os pontos vêm das equações paramétricas,
+    x = x0 + r·cos t e y = y0 + r·sen t, estudadas no notebook 08. Desenhar a partir
+    do centro e do raio NÃO é o conteúdo do notebook 08 (lá o conteúdo é deduzir e
+    interpretar as equações); por isso esta função pode ser usada já nele.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        centro: o centro, como (x, y).
+        raio: o raio (positivo).
+        rotulo: nome da circunferência, por exemplo "λ" (opcional). Fica
+            centralizado logo acima do ponto mais alto da circunferência.
+        cor: cor da linha (e do interior). Se não for informada, usa CORES["reta"].
+        espessura: espessura da linha.
+        tracejado: se True, desenha a linha tracejada.
+        preenchido: se True, pinta o círculo (o interior) de leve.
+        opacidade: opacidade do interior, de 0 a 1 (só vale com preenchido=True).
+        mostrar_centro: se True, marca o centro com um ponto pequeno (com as
+            coordenadas ao passar o mouse).
+        mostrar_equacao: se True, o rótulo inclui a equação reduzida, por exemplo
+            "λ: (x − 2)² + (y + 1)² = 9".
+        informar_ao_passar_o_mouse: se True, a equação reduzida aparece ao passar o
+            mouse sobre a linha.
+
+    Retorna:
+        A mesma figura, com a circunferência desenhada.
+
+    Levanta:
+        ValueError: se o raio não for positivo.
+
+    Exemplo:
+        >>> fig = desenhar_circunferencia(fig, (2, -1), 3, rotulo="λ",
+        ...                               mostrar_equacao=True)
+    """
     if raio <= 0:
-        raise ValueError("O raio do alcance precisa ser positivo.")
-    cor = cor or CORES["alcance"]
-    xs, ys = _pontos_da_circunferencia(centro, raio, quantidade=120)
+        raise ValueError("O raio de uma circunferência precisa ser positivo.")
+    c = _como_ponto_2d(centro)
+    cor = cor or CORES["reta"]
+    equacao = texto_equacao_circunferencia_reduzida(c, raio)
+    xs, ys = _pontos_da_circunferencia(c, raio, quantidade=200)
     fig.add_trace(
         go.Scatter(
             x=xs, y=ys,
             mode="lines",
-            fill="toself",
-            fillcolor=_cor_transparente(cor, opacidade),
-            line=dict(color=cor, width=2),
-            hoverinfo="skip",
+            # "toself" pinta a região cercada pela própria linha: o círculo.
+            fill="toself" if preenchido else None,
+            fillcolor=_cor_transparente(cor, opacidade) if preenchido else None,
+            line=dict(color=cor, width=espessura, dash="dash" if tracejado else "solid"),
+            hovertemplate=(equacao + "<extra></extra>") if informar_ao_passar_o_mouse
+            else None,
+            hoverinfo=None if informar_ao_passar_o_mouse else "skip",
             showlegend=False,
         )
     )
+    if mostrar_centro:
+        fig = desenhar_ponto(fig, c, cor=cor, tamanho=6)
+    texto = rotulo
+    if mostrar_equacao:
+        texto = f"{rotulo}: {equacao}" if rotulo else equacao
+    if texto:
+        # O texto fica centralizado logo acima do ponto mais alto da circunferência.
+        fig = _escrever(fig, (c[0], c[1] + raio), texto, cor, 14,
+                        posicao_do_texto="top center")
     return fig
 
 
@@ -1717,6 +1798,78 @@ def texto_equacao_vertical(k: float, casas: int = 2) -> str:
         'x = 3'
     """
     return f"x = {_juntar_termos([(k, '')], casas)}"
+
+
+def _texto_quadrado_da_diferenca(variavel: str, valor: float, casas: int) -> str:
+    """Escreve (variavel − valor)² de um jeito limpo: "(x − 2)²", "(y + 1)²" ou "x²".
+
+    Usada pelo texto da equação reduzida da circunferência.
+    """
+    numero = _formatar_valor_absoluto(valor, casas)
+    if numero == "0":
+        return f"{variavel}²"   # centro com essa coordenada zero: sobra só x² (ou y²)
+    # x − (−3) vira x + 3: o sinal do número entra trocado.
+    sinal = "+" if valor < 0 else _MENOS
+    return f"({variavel} {sinal} {numero})²"
+
+
+def texto_equacao_circunferencia_reduzida(
+    centro: Ponto, raio: float, casas: int = 2
+) -> str:
+    """Escreve a equação reduzida (x − x0)² + (y − y0)² = r² em texto limpo.
+
+    A função só ESCREVE a equação a partir de números já conhecidos (o centro e o
+    raio); ela não faz nenhuma conta de geometria e pode ser usada já no notebook 08.
+    O lado direito é r², com até `casas` casas decimais: com raio √10, aparece "= 10".
+
+    Parâmetros:
+        centro: o centro (x0, y0).
+        raio: o raio (positivo).
+        casas: número máximo de casas decimais (inteiros aparecem sem casas).
+
+    Retorna:
+        O texto da equação, com vírgula decimal e o sinal de menos tipográfico (−).
+
+    Levanta:
+        ValueError: se o raio não for positivo.
+
+    Exemplo:
+        >>> texto_equacao_circunferencia_reduzida((2, -1), 3)
+        '(x − 2)² + (y + 1)² = 9'
+        >>> texto_equacao_circunferencia_reduzida((0, 0), 5)
+        'x² + y² = 25'
+    """
+    if raio <= 0:
+        raise ValueError("O raio de uma circunferência precisa ser positivo.")
+    x0, y0 = _como_ponto_2d(centro)
+    parte_x = _texto_quadrado_da_diferenca("x", x0, casas)
+    parte_y = _texto_quadrado_da_diferenca("y", y0, casas)
+    return f"{parte_x} + {parte_y} = {_formatar_valor_absoluto(raio**2, casas)}"
+
+
+def texto_equacao_circunferencia_geral(
+    D: float, E: float, F: float, casas: int = 2
+) -> str:
+    """Escreve a equação geral x² + y² + Dx + Ey + F = 0 em texto limpo.
+
+    Como as outras funções de texto, ela só escreve o que recebe: não confere se a
+    equação representa mesmo uma circunferência.
+
+    Parâmetros:
+        D: o coeficiente de x.
+        E: o coeficiente de y.
+        F: o termo independente.
+        casas: número máximo de casas decimais (inteiros aparecem sem casas).
+
+    Retorna:
+        O texto da equação, com vírgula decimal e o sinal de menos tipográfico (−).
+
+    Exemplo:
+        >>> texto_equacao_circunferencia_geral(-4, 2, -4)
+        'x² + y² − 4x + 2y − 4 = 0'
+    """
+    termos = [(1, "x²"), (1, "y²"), (D, "x"), (E, "y"), (F, "")]
+    return f"{_juntar_termos(termos, casas)} = 0"
 
 
 # ==================================================================================
@@ -3378,3 +3531,236 @@ def otimizar_linear(
     pontos = [v for v, valor in zip(vertices, valores)
               if math.isclose(valor, otimo, abs_tol=1e-9 * escala)]
     return {"valor": float(otimo) + 0.0, "pontos": pontos}
+
+
+# --- Circunferência (notebook 08) ---
+# Uma circunferência é a tupla (centro, raio). A equação reduzida é
+# (x − x0)² + (y − y0)² = r², e a geral é x² + y² + Dx + Ey + F = 0, com
+# D = −2·x0, E = −2·y0 e F = x0² + y0² − r².
+def circunferencia_para_geral(centro: Ponto, raio: float) -> tuple[float, float, float]:
+    """Passa da equação reduzida (centro e raio) para a geral, devolvendo (D, E, F).
+
+    Deduzida no notebook 08 (Circunferência: equações).
+
+    Desenvolvendo os quadrados de (x − x0)² + (y − y0)² = r²:
+    D = −2·x0, E = −2·y0 e F = x0² + y0² − r².
+
+    Parâmetros:
+        centro: o centro (x0, y0).
+        raio: o raio (positivo).
+
+    Retorna:
+        A tupla (D, E, F).
+
+    Levanta:
+        ValueError: se o raio não for positivo.
+
+    Exemplo:
+        >>> circunferencia_para_geral((2, -3), 4)
+        (-4.0, 6.0, -3.0)
+    """
+    if raio <= 0:
+        raise ValueError("O raio de uma circunferência precisa ser positivo.")
+    x0, y0 = (float(coordenada) for coordenada in _como_ponto_2d(centro))
+    # O "+ 0.0" transforma um −0.0 em 0.0.
+    return (-2 * x0 + 0.0, -2 * y0 + 0.0, x0**2 + y0**2 - raio**2 + 0.0)
+
+
+def circunferencia_da_geral(
+    D: float, E: float, F: float
+) -> tuple[tuple[float, float], float]:
+    """Encontra o centro e o raio a partir da equação geral x² + y² + Dx + Ey + F = 0.
+
+    Deduzida no notebook 08 (Circunferência: equações).
+
+    Completando quadrados: x0 = −D/2, y0 = −E/2 e r² = x0² + y0² − F. A equação só é
+    de uma circunferência quando r² > 0.
+
+    Parâmetros:
+        D: o coeficiente de x.
+        E: o coeficiente de y.
+        F: o termo independente.
+
+    Retorna:
+        A tupla (centro, raio), com o centro como tupla (x0, y0).
+
+    Levanta:
+        ValueError: se r² = 0 (a equação representa um único ponto, o "centro") ou se
+            r² < 0 (a equação representa o conjunto vazio).
+
+    Exemplo:
+        >>> circunferencia_da_geral(6, -8, 0)
+        ((-3.0, 4.0), 5.0)
+    """
+    x0, y0 = -D / 2 + 0.0, -E / 2 + 0.0
+    r2 = x0**2 + y0**2 - F
+    escala = 1 + x0**2 + y0**2 + abs(F)
+    if abs(r2) <= TOLERANCIA * escala:
+        raise ValueError(
+            f"Aqui r² = 0: a equação representa um único ponto, {_formatar_ponto('', (x0, y0))}, "
+            "e não uma circunferência."
+        )
+    if r2 < 0:
+        raise ValueError(
+            "Aqui r² < 0: nenhum ponto satisfaz a equação (ela representa o conjunto "
+            "vazio), porque uma soma de quadrados não pode ser negativa."
+        )
+    return (x0, y0), math.sqrt(r2)
+
+
+def classificar_equacao_circunferencia(
+    A: float, B: float, C: float, D: float, E: float, F: float,
+    tolerancia: float = TOLERANCIA,
+) -> str:
+    """Diz o que a equação Ax² + Bxy + Cy² + Dx + Ey + F = 0 representa.
+
+    Deduzida no notebook 08 (Circunferência: equações).
+
+    Condições para ser circunferência: A = C ≠ 0, B = 0 e, depois de dividir tudo por
+    A, r² = x0² + y0² − F positivo. Com r² = 0 ela é um ponto; com r² < 0, o vazio.
+
+    Parâmetros:
+        A, B, C, D, E, F: os coeficientes da equação.
+        tolerancia: quão perto de zero um número precisa estar para contar como zero.
+
+    Retorna:
+        Exatamente um destes textos: "circunferencia", "ponto", "vazio" ou
+        "nao e circunferencia".
+
+    Exemplo:
+        >>> classificar_equacao_circunferencia(3, 0, 3, -6, 12, -12)
+        'circunferencia'
+        >>> classificar_equacao_circunferencia(1, 0, 2, 0, 0, -4)
+        'nao e circunferencia'
+    """
+    if abs(A) <= tolerancia or abs(A - C) > tolerancia or abs(B) > tolerancia:
+        return "nao e circunferencia"
+    # Dividindo tudo por A, os coeficientes de x² e y² viram 1.
+    d, e, f = D / A, E / A, F / A
+    x0, y0 = -d / 2, -e / 2
+    r2 = x0**2 + y0**2 - f
+    escala = 1 + x0**2 + y0**2 + abs(f)
+    if r2 > tolerancia * escala:
+        return "circunferencia"
+    if r2 >= -tolerancia * escala:
+        return "ponto"
+    return "vazio"
+
+
+def pertence_a_circunferencia(
+    p: Ponto, circ: Circunferencia, tolerancia: float = TOLERANCIA
+) -> bool:
+    """Diz se o ponto P está SOBRE a circunferência (nem dentro, nem fora).
+
+    Deduzida no notebook 08 (Circunferência: equações).
+
+    Teste: (x_P − x0)² + (y_P − y0)² = r², ou seja, d(P, C) = r. Para saber se um
+    ponto está dentro ou fora, veja o notebook 09.
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        circ: a circunferência, como a tupla (centro, raio).
+        tolerancia: a tolerância do teste (relativa ao tamanho de r²).
+
+    Retorna:
+        True se P está na circunferência; False caso contrário.
+
+    Exemplo:
+        >>> pertence_a_circunferencia((1, 2), ((4, -2), 5))
+        True
+    """
+    centro, raio = circ
+    x, y = _como_ponto_2d(p)
+    x0, y0 = _como_ponto_2d(centro)
+    return math.isclose((x - x0) ** 2 + (y - y0) ** 2, raio**2,
+                        rel_tol=tolerancia, abs_tol=tolerancia)
+
+
+def circunferencia_por_diametro(a: Ponto, b: Ponto) -> tuple[tuple[float, ...], float]:
+    """Encontra a circunferência que tem AB como diâmetro.
+
+    Deduzida no notebook 08 (Circunferência: equações).
+
+    O centro é o ponto médio de AB, e o raio é metade de d(A, B).
+
+    Parâmetros:
+        a: o ponto A, como (x, y).
+        b: o ponto B, como (x, y), diferente de A.
+
+    Retorna:
+        A tupla (centro, raio).
+
+    Levanta:
+        ValueError: se A e B forem o mesmo ponto.
+
+    Exemplo:
+        >>> circunferencia_por_diametro((-1, 2), (5, 10))
+        ((2.0, 6.0), 5.0)
+    """
+    pa, pb = _como_ponto_2d(a), _como_ponto_2d(b)
+    if _eh_nulo(pb - pa):
+        raise ValueError(
+            "A e B são o mesmo ponto: não há diâmetro, então não há circunferência."
+        )
+    return ponto_medio(pa, pb), distancia(pa, pb) / 2
+
+
+def circunferencia_por_tres_pontos(
+    p1: Ponto, p2: Ponto, p3: Ponto
+) -> tuple[tuple[float, float], float]:
+    """Encontra a circunferência que passa por três pontos não alinhados.
+
+    Deduzida no notebook 08 (Circunferência: equações).
+
+    É a circunferência circunscrita ao triângulo P1P2P3: o centro é o circuncentro,
+    a interseção das mediatrizes de dois lados, e o raio é a distância do centro a
+    qualquer um dos três pontos.
+
+    Parâmetros:
+        p1, p2, p3: os três pontos, cada um como (x, y).
+
+    Retorna:
+        A tupla (centro, raio), com o centro como tupla (x0, y0).
+
+    Levanta:
+        ValueError: se os três pontos estiverem alinhados (ou se dois forem iguais).
+
+    Exemplo:
+        >>> circunferencia_por_tres_pontos((1, 1), (7, 1), (1, 9))
+        ((4.0, 5.0), 5.0)
+    """
+    if estao_alinhados(p1, p2, p3):
+        raise ValueError(
+            "Os três pontos estão alinhados: nenhuma circunferência passa por eles."
+        )
+    centro = intersecao_retas(mediatriz(p1, p2), mediatriz(p2, p3))
+    return (float(centro[0]), float(centro[1])), distancia(centro, p1)
+
+
+def ponto_da_circunferencia(circ: Circunferencia, angulo: float) -> np.ndarray:
+    """Encontra o ponto da circunferência que corresponde a um ângulo (em GRAUS).
+
+    Deduzida no notebook 08 (Circunferência: equações).
+
+    Equações paramétricas: x = x0 + r·cos t e y = y0 + r·sen t. O ângulo é medido a
+    partir da direção do semieixo x positivo, no sentido anti-horário, como no ciclo
+    trigonométrico. As funções do math trabalham em radianos: por isso a conversão.
+
+    Parâmetros:
+        circ: a circunferência, como a tupla (centro, raio).
+        angulo: o ângulo t, em graus.
+
+    Retorna:
+        O ponto, como array do NumPy.
+
+    Exemplo:
+        >>> ponto_da_circunferencia(((0, 0), 2), 90)   # o "topo" da circunferência
+        array([0., 2.])
+    """
+    centro, raio = circ
+    x0, y0 = _como_ponto_2d(centro)
+    t = math.radians(angulo)   # graus -> radianos, para o math.cos e o math.sin
+    ponto = np.array([x0 + raio * math.cos(t), y0 + raio * math.sin(t)])
+    # cos 90° dá 6e-17 no computador, e não 0: arredondamos esses "quase zeros".
+    ponto[np.abs(ponto) < TOLERANCIA] = 0.0
+    return ponto + 0.0
