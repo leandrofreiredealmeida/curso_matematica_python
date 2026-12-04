@@ -72,6 +72,10 @@ v8 — notebook 08: desenhar_circunferencia, texto_equacao_circunferencia_reduzi
      circunferencia_da_geral, classificar_equacao_circunferencia,
      pertence_a_circunferencia, circunferencia_por_diametro,
      circunferencia_por_tres_pontos, ponto_da_circunferencia
+v9 — notebook 09: ferramentas potencia_do_ponto, posicao_ponto_circunferencia,
+     posicao_reta_circunferencia, intersecao_reta_circunferencia, tangente_no_ponto,
+     tangentes_por_ponto, tangentes_com_direcao, posicao_duas_circunferencias,
+     eixo_radical, intersecao_circunferencias
 """
 
 # ==================================================================================
@@ -3764,3 +3768,373 @@ def ponto_da_circunferencia(circ: Circunferencia, angulo: float) -> np.ndarray:
     # cos 90° dá 6e-17 no computador, e não 0: arredondamos esses "quase zeros".
     ponto[np.abs(ponto) < TOLERANCIA] = 0.0
     return ponto + 0.0
+
+
+# --- Posições relativas e tangência (notebook 09) ---
+# Quase tudo se decide comparando uma distância com o raio. E substituir um ponto na
+# equação geral da circunferência dá a potência do ponto: negativa dentro, zero sobre
+# e positiva fora (e, fora, igual ao quadrado do comprimento da tangente).
+def potencia_do_ponto(p: Ponto, circ: Circunferencia) -> float:
+    """Calcula a potência do ponto P em relação à circunferência.
+
+    Deduzida no notebook 09 (Posições relativas e tangência na circunferência).
+
+    pot(P) = (x_P − x0)² + (y_P − y0)² − r² = d(P, C)² − r². É também o valor da
+    equação geral x² + y² + Dx + Ey + F no ponto P.
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        circ: a circunferência, como a tupla (centro, raio).
+
+    Retorna:
+        A potência: negativa se P é interior, zero se P está sobre a circunferência e
+        positiva se P é exterior.
+
+    Exemplo:
+        >>> potencia_do_ponto((7, 1), ((0, 0), 5))
+        25.0
+    """
+    centro, raio = circ
+    x, y = _como_ponto_2d(p)
+    x0, y0 = _como_ponto_2d(centro)
+    return float((x - x0) ** 2 + (y - y0) ** 2 - raio**2)
+
+
+def posicao_ponto_circunferencia(
+    p: Ponto, circ: Circunferencia, tolerancia: float = TOLERANCIA
+) -> str:
+    """Diz se o ponto P é interior, está sobre ou é exterior à circunferência.
+
+    Deduzida no notebook 09 (Posições relativas e tangência na circunferência).
+
+    Decide pelo sinal da potência: d(P, C)² comparado com r², sem raiz.
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        circ: a circunferência, como a tupla (centro, raio).
+        tolerancia: a tolerância para considerar d² igual a r² (relativa ao tamanho
+            dos números).
+
+    Retorna:
+        Exatamente um destes textos: "interior", "sobre" ou "exterior".
+
+    Exemplo:
+        >>> posicao_ponto_circunferencia((3, 3), ((0, 0), 5))
+        'interior'
+    """
+    _, raio = circ
+    d2 = potencia_do_ponto(p, circ) + raio**2   # d(P, C)²
+    if math.isclose(d2, raio**2, rel_tol=tolerancia, abs_tol=tolerancia):
+        return "sobre"
+    return "interior" if d2 < raio**2 else "exterior"
+
+
+def posicao_reta_circunferencia(
+    reta: Reta, circ: Circunferencia, tolerancia: float = TOLERANCIA
+) -> str:
+    """Diz se a reta é secante, tangente ou exterior à circunferência.
+
+    Deduzida no notebook 09 (Posições relativas e tangência na circunferência).
+
+    Compara a distância d do centro à reta (notebook 06) com o raio:
+    d < r secante, d = r tangente, d > r exterior.
+
+    Parâmetros:
+        reta: a tupla (a, b, c) da reta ax + by + c = 0.
+        circ: a circunferência, como a tupla (centro, raio).
+        tolerancia: a tolerância para considerar d igual a r.
+
+    Retorna:
+        Exatamente um destes textos: "secante", "tangente" ou "exterior".
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> posicao_reta_circunferencia((3, 4, -25), ((0, 0), 5))
+        'tangente'
+    """
+    centro, raio = circ
+    d = distancia_ponto_reta(centro, reta)
+    if math.isclose(d, raio, rel_tol=tolerancia, abs_tol=tolerancia):
+        return "tangente"
+    return "secante" if d < raio else "exterior"
+
+
+def intersecao_reta_circunferencia(
+    reta: Reta, circ: Circunferencia, tolerancia: float = TOLERANCIA
+) -> list[np.ndarray]:
+    """Encontra os pontos comuns de uma reta e de uma circunferência.
+
+    Deduzida no notebook 09 (Posições relativas e tangência na circunferência).
+
+    Substitui as equações paramétricas da reta, P = P0 + t·v (notebook 04), na
+    equação reduzida da circunferência. Como (x − x0)² + (y − y0)² = |P − C|², sai
+    uma equação do 2º grau em t:
+        (v·v)·t² + 2·v·(P0 − C)·t + (|P0 − C|² − r²) = 0.
+    Esse jeito funciona com qualquer reta, inclusive as verticais. O número de raízes
+    é decidido pela distância do centro à reta (o mesmo que o sinal do Δ), para que
+    uma reta tangente dê sempre um único ponto, apesar dos arredondamentos.
+
+    Parâmetros:
+        reta: a tupla (a, b, c) da reta ax + by + c = 0.
+        circ: a circunferência, como a tupla (centro, raio).
+        tolerancia: a tolerância para considerar a reta tangente.
+
+    Retorna:
+        Uma lista com 0 (exterior), 1 (tangente) ou 2 (secante) pontos, cada um como
+        array do NumPy.
+
+    Levanta:
+        ValueError: se a = 0 e b = 0 (a equação não representa uma reta).
+
+    Exemplo:
+        >>> intersecao_reta_circunferencia((1, -1, -1), ((0, 0), 5))
+        [array([-3., -4.]), array([4., 3.])]
+    """
+    centro, raio = circ
+    c = _como_ponto_2d(centro)
+    posicao = posicao_reta_circunferencia(reta, circ, tolerancia)
+    if posicao == "exterior":
+        return []
+    if posicao == "tangente":
+        # O único ponto comum é o pé da perpendicular baixada do centro (notebook 06).
+        return [pe_da_perpendicular(c, reta) + 0.0]
+    p0 = ponto_da_reta(reta)
+    v = vetor_diretor(reta)
+    w = p0 - c
+    a2 = float(np.dot(v, v))             # coeficiente de t²
+    a1 = 2 * float(np.dot(v, w))         # coeficiente de t
+    a0 = float(np.dot(w, w)) - raio**2   # termo independente
+    delta = max(a1**2 - 4 * a2 * a0, 0.0)
+    raizes = sorted([(-a1 - math.sqrt(delta)) / (2 * a2),
+                     (-a1 + math.sqrt(delta)) / (2 * a2)])
+    pontos = [p0 + t * v for t in raizes]
+    # Ordena os pontos da esquerda para a direita (e de baixo para cima), e troca os
+    # "quase zeros" (como 1e-16) por zero.
+    pontos.sort(key=lambda ponto: (round(ponto[0], 9), round(ponto[1], 9)))
+    for ponto in pontos:
+        ponto[np.abs(ponto) < TOLERANCIA] = 0.0
+    return [ponto + 0.0 for ponto in pontos]
+
+
+def tangente_no_ponto(p: Ponto, circ: Circunferencia) -> tuple[float, float, float]:
+    """Encontra a reta tangente à circunferência no ponto P (que está nela).
+
+    Deduzida no notebook 09 (Posições relativas e tangência na circunferência).
+
+    A tangente é perpendicular ao raio CP, então CP é um vetor normal dela:
+    (x_P − x0)(x − x_P) + (y_P − y0)(y − y_P) = 0.
+
+    Parâmetros:
+        p: o ponto de tangência P, como (x, y), sobre a circunferência.
+        circ: a circunferência, como a tupla (centro, raio).
+
+    Retorna:
+        A tupla (a, b, c) da tangente.
+
+    Levanta:
+        ValueError: se P não estiver sobre a circunferência.
+
+    Exemplo:
+        >>> tangente_no_ponto((3, 4), ((0, 0), 5))
+        (3.0, 4.0, -25.0)
+    """
+    if not pertence_a_circunferencia(p, circ):
+        raise ValueError(
+            f"O ponto {_formatar_ponto('P', p)} não está sobre a circunferência: só "
+            "existe tangente NUM ponto da circunferência. Para um ponto de fora, use "
+            "tangentes_por_ponto."
+        )
+    centro, _ = circ
+    normal = _como_ponto_2d(p) - _como_ponto_2d(centro)   # o vetor CP
+    return reta_por_ponto_e_normal(p, normal)
+
+
+def tangentes_por_ponto(
+    p: Ponto, circ: Circunferencia
+) -> list[tuple[float, float, float]]:
+    """Encontra as retas tangentes à circunferência que passam pelo ponto P.
+
+    Deduzida no notebook 09 (Posições relativas e tangência na circunferência).
+
+    - P interior: nenhuma tangente (toda reta por P é secante);
+    - P sobre a circunferência: uma, a tangente em P;
+    - P exterior: duas. Os pontos de tangência T fazem o ângulo CTP ser reto, então
+      estão na circunferência de diâmetro CP; eles são as interseções dela com a
+      circunferência dada (pelo eixo radical).
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        circ: a circunferência, como a tupla (centro, raio).
+
+    Retorna:
+        Uma lista com 0, 1 ou 2 retas, cada uma como a tupla (a, b, c).
+
+    Exemplo:
+        >>> tangentes_por_ponto((7, 1), ((0, 0), 5))
+        [(3.0, 4.0, -25.0), (4.0, -3.0, -25.0)]
+    """
+    posicao = posicao_ponto_circunferencia(p, circ)
+    if posicao == "interior":
+        return []
+    if posicao == "sobre":
+        return [tangente_no_ponto(p, circ)]
+    centro, _ = circ
+    diametro_cp = circunferencia_por_diametro(centro, p)
+    pontos_t = intersecao_circunferencias(circ, diametro_cp)
+    normais = [t - _como_ponto_2d(centro) for t in pontos_t]   # os raios CT
+    return [reta_por_ponto_e_normal(t, n) for t, n in zip(pontos_t, normais)]
+
+
+def tangentes_com_direcao(
+    normal: Ponto, circ: Circunferencia
+) -> list[tuple[float, float, float]]:
+    """Encontra as duas retas tangentes à circunferência que têm o vetor normal dado.
+
+    Deduzida no notebook 09 (Posições relativas e tangência na circunferência).
+
+    As retas com normal (a, b) formam o feixe de paralelas ax + by + k = 0
+    (notebook 05). Ser tangente é ter distância r ao centro:
+    |a·x0 + b·y0 + k| / √(a² + b²) = r, ou seja, k = −(a·x0 + b·y0) ± r·√(a² + b²).
+
+    Parâmetros:
+        normal: o vetor normal (a, b) das retas procuradas.
+        circ: a circunferência, como a tupla (centro, raio).
+
+    Retorna:
+        Uma lista com as duas tangentes, cada uma como a tupla (a, b, c).
+
+    Levanta:
+        ValueError: se o vetor normal for nulo.
+
+    Exemplo:
+        >>> tangentes_com_direcao((3, 4), ((0, 0), 5))
+        [(3.0, 4.0, -25.0), (3.0, 4.0, 25.0)]
+    """
+    n = _como_ponto_2d(normal)
+    if _eh_nulo(n):
+        raise ValueError(
+            "O vetor normal (0, 0) não indica nenhuma direção: escolha um vetor não nulo."
+        )
+    centro, raio = circ
+    a, b = float(n[0]), float(n[1])
+    x0, y0 = (float(coordenada) for coordenada in _como_ponto_2d(centro))
+    meio = -(a * x0 + b * y0)               # o k da reta do feixe que passa pelo centro
+    afastamento = raio * math.hypot(a, b)   # quanto o k muda para andar r
+    return [(a, b, meio - afastamento + 0.0), (a, b, meio + afastamento + 0.0)]
+
+
+def posicao_duas_circunferencias(
+    c1: Circunferencia, c2: Circunferencia, tolerancia: float = TOLERANCIA
+) -> str:
+    """Diz qual é a posição relativa de duas circunferências.
+
+    Deduzida no notebook 09 (Posições relativas e tangência na circunferência).
+
+    Compara a distância d entre os centros com a soma r1 + r2 e com a diferença
+    |r1 − r2| dos raios.
+
+    Parâmetros:
+        c1: a primeira circunferência, como a tupla (centro, raio).
+        c2: a segunda circunferência, como a tupla (centro, raio).
+        tolerancia: a tolerância para considerar dois comprimentos iguais.
+
+    Retorna:
+        Exatamente um destes textos: "exteriores", "tangentes exteriormente",
+        "secantes", "tangentes interiormente", "interiores", "concentricas" ou
+        "coincidentes".
+
+    Exemplo:
+        >>> posicao_duas_circunferencias(((0, 0), 5), ((8, 6), 5))
+        'tangentes exteriormente'
+    """
+    (centro1, r1), (centro2, r2) = c1, c2
+    d = distancia(_como_ponto_2d(centro1), _como_ponto_2d(centro2))
+
+    def iguais(u: float, v: float) -> bool:
+        return math.isclose(u, v, rel_tol=tolerancia, abs_tol=tolerancia)
+
+    if iguais(d, 0):
+        return "coincidentes" if iguais(r1, r2) else "concentricas"
+    soma, diferenca = r1 + r2, abs(r1 - r2)
+    if iguais(d, soma):
+        return "tangentes exteriormente"
+    if d > soma:
+        return "exteriores"
+    if iguais(d, diferenca):
+        return "tangentes interiormente"
+    if d < diferenca:
+        return "interiores"
+    return "secantes"
+
+
+def eixo_radical(c1: Circunferencia, c2: Circunferencia) -> tuple[float, float, float]:
+    """Encontra o eixo radical de duas circunferências não concêntricas.
+
+    Deduzida no notebook 09 (Posições relativas e tangência na circunferência).
+
+    Subtraindo as equações gerais, x² e y² somem:
+    (D1 − D2)·x + (E1 − E2)·y + (F1 − F2) = 0. É a reta dos pontos com a mesma
+    potência em relação às duas circunferências; ela é perpendicular à reta dos
+    centros e passa pelos pontos comuns (quando existem).
+
+    Parâmetros:
+        c1: a primeira circunferência, como a tupla (centro, raio).
+        c2: a segunda circunferência, como a tupla (centro, raio).
+
+    Retorna:
+        A tupla (a, b, c) do eixo radical.
+
+    Levanta:
+        ValueError: se as circunferências tiverem o mesmo centro.
+
+    Exemplo:
+        >>> eixo_radical(((0, 0), 5), ((6, 0), math.sqrt(13)))
+        (12.0, 0.0, -48.0)
+    """
+    (centro1, r1), (centro2, r2) = c1, c2
+    if _eh_nulo(_como_ponto_2d(centro1) - _como_ponto_2d(centro2)):
+        raise ValueError(
+            "As circunferências têm o mesmo centro (são concêntricas ou coincidentes): "
+            "subtraindo as equações não sobra uma reta, e não existe eixo radical."
+        )
+    D1, E1, F1 = circunferencia_para_geral(centro1, r1)
+    D2, E2, F2 = circunferencia_para_geral(centro2, r2)
+    return (D1 - D2 + 0.0, E1 - E2 + 0.0, F1 - F2 + 0.0)
+
+
+def intersecao_circunferencias(
+    c1: Circunferencia, c2: Circunferencia, tolerancia: float = TOLERANCIA
+) -> list[np.ndarray]:
+    """Encontra os pontos comuns de duas circunferências.
+
+    Deduzida no notebook 09 (Posições relativas e tangência na circunferência).
+
+    Os pontos comuns estão no eixo radical; então basta cruzar o eixo radical com uma
+    das circunferências (um problema de reta e circunferência).
+
+    Parâmetros:
+        c1: a primeira circunferência, como a tupla (centro, raio).
+        c2: a segunda circunferência, como a tupla (centro, raio).
+        tolerancia: a tolerância para considerar o eixo radical tangente.
+
+    Retorna:
+        Uma lista com 0, 1 ou 2 pontos, cada um como array do NumPy. Concêntricas
+        (de raios diferentes) não têm ponto comum: lista vazia.
+
+    Levanta:
+        ValueError: se as circunferências forem coincidentes (infinitos pontos comuns).
+
+    Exemplo:
+        >>> intersecao_circunferencias(((0, 0), 5), ((8, 6), 5))
+        [array([4., 3.])]
+    """
+    posicao = posicao_duas_circunferencias(c1, c2, tolerancia)
+    if posicao == "coincidentes":
+        raise ValueError(
+            "As duas circunferências são a mesma: elas têm infinitos pontos comuns."
+        )
+    if posicao == "concentricas":
+        return []
+    return intersecao_reta_circunferencia(eixo_radical(c1, c2), c1, tolerancia)
