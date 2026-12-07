@@ -76,6 +76,8 @@ v9 — notebook 09: ferramentas potencia_do_ponto, posicao_ponto_circunferencia,
      posicao_reta_circunferencia, intersecao_reta_circunferencia, tangente_no_ponto,
      tangentes_por_ponto, tangentes_com_direcao, posicao_duas_circunferencias,
      eixo_radical, intersecao_circunferencias
+v10 — notebook 10: desenhar_poligonal; ferramentas classificar_secao_conica,
+     excentricidade_da_secao, esferas_de_dandelin
 """
 
 # ==================================================================================
@@ -817,6 +819,60 @@ def desenhar_poligono(
                 fig, ponto, rotulo=rotulo, cor=cor,
                 posicao_rotulo=_posicao_do_texto(direcao[0], direcao[1]),
             )
+    return fig
+
+
+def desenhar_poligonal(
+    fig: go.Figure,
+    pontos: Sequence[Ponto],
+    rotulo: str | None = None,
+    cor: str | None = None,
+    espessura: float = 3,
+    tracejado: bool = False,
+    fechar: bool = False,
+) -> go.Figure:
+    """Desenha uma linha poligonal: liga os pontos com segmentos, na ordem da lista.
+
+    É assim que o computador desenha uma curva qualquer (o rastro de um ponto que se
+    move, por exemplo): com muitos pontos bem próximos, os segmentos ficam tão curtos
+    que a linha parece lisa. Ao contrário de `desenhar_poligono`, a linha não é
+    fechada (a menos que você peça) e o interior não é pintado.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        pontos: os pontos da linha, cada um como (x, y), na ordem do percurso.
+        rotulo: texto escrito junto do último ponto (opcional).
+        cor: cor da linha. Se não for informada, usa CORES["reta"].
+        espessura: espessura da linha.
+        tracejado: se True, desenha a linha tracejada.
+        fechar: se True, liga também o último ponto ao primeiro.
+
+    Retorna:
+        A mesma figura, com a linha desenhada. Com menos de 2 pontos não há linha, e
+        a figura volta sem mudanças.
+
+    Exemplo:
+        >>> fig = desenhar_poligonal(fig, [(0, 0), (1, 1), (2, 0), (3, 1)])
+    """
+    if len(pontos) < 2:
+        return fig
+    coordenadas = [_como_ponto_2d(p) for p in pontos]
+    if fechar:
+        # Repetimos o primeiro ponto no fim: a caneta volta ao começo.
+        coordenadas.append(coordenadas[0])
+    cor = cor or CORES["reta"]
+    fig.add_trace(
+        go.Scatter(
+            x=[p[0] for p in coordenadas], y=[p[1] for p in coordenadas],
+            mode="lines",
+            line=dict(color=cor, width=espessura, dash="dash" if tracejado else "solid"),
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+    if rotulo:
+        fig = _escrever(fig, coordenadas[-1], rotulo, cor, 14,
+                        posicao_do_texto="top right")
     return fig
 
 
@@ -4138,3 +4194,167 @@ def intersecao_circunferencias(
     if posicao == "concentricas":
         return []
     return intersecao_reta_circunferencia(eixo_radical(c1, c2), c1, tolerancia)
+
+
+# --- Cônicas: seções do cone (notebook 10) ---
+# O cone duplo tem o vértice na origem e o eixo vertical (eixo z). Tudo é feito na
+# seção meridiana, o plano xz: as geratrizes viram as retas z = ±x / tg α, o plano de
+# corte (perpendicular ao plano xz) vira uma reta, o "traço" (a, b, c) da equação
+# ax + bz + c = 0, e cada esfera de Dandelin vira uma circunferência com centro no
+# eixo z. Ângulos em graus: α é a semiabertura (entre o eixo e as geratrizes) e i é a
+# inclinação do plano de corte em relação à horizontal.
+def _conferir_semiabertura(semiabertura: float) -> None:
+    """Confere que a semiabertura do cone está entre 0° e 90° (sem incluir)."""
+    if not 0 < semiabertura < 90:
+        raise ValueError(
+            "A semiabertura do cone (o ângulo entre o eixo e as geratrizes) precisa "
+            "estar entre 0° e 90°."
+        )
+
+
+def classificar_secao_conica(
+    semiabertura: float,
+    inclinacao: float,
+    passa_pelo_vertice: bool = False,
+    tolerancia: float = TOLERANCIA,
+) -> str:
+    """Diz que curva aparece quando um plano corta um cone duplo.
+
+    Deduzida no notebook 10 (Cônicas: seções do cone).
+
+    As geratrizes formam o ângulo 90° − α com a horizontal. O plano, de inclinação i,
+    é comparado com elas:
+    - plano fora do vértice: i = 0 circunferência; 0 < i < 90° − α elipse;
+      i = 90° − α parábola; i > 90° − α hipérbole;
+    - plano pelo vértice (cônicas degeneradas): i < 90° − α ponto; i = 90° − α reta
+      (uma geratriz); i > 90° − α par de retas.
+
+    Parâmetros:
+        semiabertura: a semiabertura α do cone, em graus (entre 0° e 90°).
+        inclinacao: a inclinação i do plano em relação à horizontal, em graus (de 0°
+            a 90°).
+        passa_pelo_vertice: se True, o plano passa pelo vértice do cone.
+        tolerancia: a tolerância (em graus) para considerar dois ângulos iguais.
+
+    Retorna:
+        Exatamente um destes textos: "circunferencia", "elipse", "parabola",
+        "hiperbole", "ponto", "reta" ou "par de retas".
+
+    Levanta:
+        ValueError: se a semiabertura não estiver entre 0° e 90°, ou a inclinação
+            entre 0° e 90°.
+
+    Exemplo:
+        >>> classificar_secao_conica(30, 40)
+        'elipse'
+        >>> classificar_secao_conica(30, 80, passa_pelo_vertice=True)
+        'par de retas'
+    """
+    _conferir_semiabertura(semiabertura)
+    if not -tolerancia <= inclinacao <= 90 + tolerancia:
+        raise ValueError("A inclinação do plano precisa estar entre 0° e 90°.")
+    limite = 90 - semiabertura   # o ângulo das geratrizes com a horizontal
+    igual_ao_limite = math.isclose(inclinacao, limite, abs_tol=tolerancia)
+    if passa_pelo_vertice:
+        if igual_ao_limite:
+            return "reta"
+        return "ponto" if inclinacao < limite else "par de retas"
+    if math.isclose(inclinacao, 0, abs_tol=tolerancia):
+        return "circunferencia"
+    if igual_ao_limite:
+        return "parabola"
+    return "elipse" if inclinacao < limite else "hiperbole"
+
+
+def excentricidade_da_secao(semiabertura: float, inclinacao: float) -> float:
+    """Calcula a excentricidade da cônica obtida cortando um cone por um plano.
+
+    Deduzida no notebook 10 (Cônicas: seções do cone).
+
+    e = sen i / cos α. Vale 0 na circunferência, fica entre 0 e 1 na elipse, é 1 na
+    parábola e passa de 1 na hipérbole.
+
+    Parâmetros:
+        semiabertura: a semiabertura α do cone, em graus (entre 0° e 90°).
+        inclinacao: a inclinação i do plano em relação à horizontal, em graus.
+
+    Retorna:
+        A excentricidade e, um número maior ou igual a zero.
+
+    Levanta:
+        ValueError: se a semiabertura não estiver entre 0° e 90°.
+
+    Exemplo:
+        >>> round(excentricidade_da_secao(30, 60), 9)
+        1.0
+    """
+    _conferir_semiabertura(semiabertura)
+    # O math trabalha em radianos: convertemos os ângulos dados em graus.
+    seno_i = math.sin(math.radians(inclinacao))
+    return abs(seno_i) / math.cos(math.radians(semiabertura))
+
+
+def esferas_de_dandelin(semiabertura: float, traco: Reta) -> list[dict]:
+    """Encontra as esferas de Dandelin de uma seção cônica, na seção meridiana.
+
+    Deduzida no notebook 10 (Cônicas: seções do cone).
+
+    Uma esfera de centro (0, z0) no eixo é tangente às geratrizes quando o raio é a
+    distância do centro até elas, r = |z0|·sen α, e é tangente ao plano de corte
+    quando a distância do centro ao traço também é r (notebook 09). Isso dá
+    |b·z0 + c| = |z0|·sen α·√(a² + b²), com duas soluções na elipse e na hipérbole e
+    uma só na parábola. O foco é o pé da perpendicular do centro sobre o traço; a
+    circunferência de contato com o cone fica na altura z0·cos² α, e o ponto da
+    diretriz é onde o traço cruza essa altura.
+
+    Parâmetros:
+        semiabertura: a semiabertura α do cone, em graus (entre 0° e 90°).
+        traco: o traço do plano de corte, como a tupla (a, b, c) da reta
+            ax + bz + c = 0 do plano xz.
+
+    Retorna:
+        Uma lista de dicionários, um por esfera, em ordem crescente da altura do
+        centro, com as chaves "centro" (o ponto (0, z0)), "raio", "foco" e
+        "ponto_da_diretriz" (None quando o traço é horizontal: a circunferência não
+        tem diretriz). Os pontos são arrays do NumPy, escritos como (x, z).
+
+    Levanta:
+        ValueError: se o traço passar pelo vértice (a origem), ou se a semiabertura
+            não estiver entre 0° e 90°.
+
+    Exemplo:
+        >>> alfa = math.degrees(math.atan(0.5))
+        >>> [e["centro"] for e in esferas_de_dandelin(alfa, (1, -2, 12))]
+        [array([0., 4.]), array([ 0., 12.])]
+    """
+    _conferir_semiabertura(semiabertura)
+    a, b, c = _como_reta(traco)
+    if abs(c) < TOLERANCIA:
+        raise ValueError(
+            "O traço passa pelo vértice do cone: a seção é degenerada (um ponto, uma "
+            "reta ou um par de retas) e não tem esferas de Dandelin."
+        )
+    alfa = math.radians(semiabertura)   # o math trabalha em radianos
+    k = math.sin(alfa) * math.hypot(a, b)
+    esferas = []
+    # |b·z0 + c| = k·|z0| quer dizer b·z0 + c = k·z0 ou b·z0 + c = −k·z0.
+    for sinal in (1, -1):
+        denominador = b - sinal * k
+        if abs(denominador) < TOLERANCIA * max(1.0, abs(b), k):
+            continue   # plano paralelo a uma geratriz: essa esfera não existe
+        z0 = -c / denominador
+        centro = np.array([0.0, z0])
+        altura_do_contato = z0 * math.cos(alfa) ** 2
+        if abs(a) < TOLERANCIA:
+            ponto_da_diretriz = None   # traço horizontal: circunferência, sem diretriz
+        else:
+            ponto_da_diretriz = np.array([-(b * altura_do_contato + c) / a,
+                                          altura_do_contato])
+        esferas.append({
+            "centro": centro,
+            "raio": abs(z0) * math.sin(alfa),
+            "foco": pe_da_perpendicular(centro, (a, b, c)),
+            "ponto_da_diretriz": ponto_da_diretriz,
+        })
+    esferas.sort(key=lambda esfera: esfera["centro"][1])
+    return esferas
