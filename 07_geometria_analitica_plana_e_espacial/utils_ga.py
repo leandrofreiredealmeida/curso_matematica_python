@@ -78,6 +78,9 @@ v9 — notebook 09: ferramentas potencia_do_ponto, posicao_ponto_circunferencia,
      eixo_radical, intersecao_circunferencias
 v10 — notebook 10: desenhar_poligonal; ferramentas classificar_secao_conica,
      excentricidade_da_secao, esferas_de_dandelin
+v11 — notebook 11: desenhar_elipse, texto_equacao_elipse; ferramentas
+     elementos_da_elipse, elipse_por_focos, valor_na_elipse, posicao_ponto_elipse,
+     ponto_da_elipse, tangente_a_elipse, area_elipse
 """
 
 # ==================================================================================
@@ -111,6 +114,12 @@ _SINAIS = ("<", "<=", ">", ">=")
 # (notebook 08). Os coeficientes da equação geral x² + y² + Dx + Ey + F = 0 são a
 # tupla (D, E, F).
 Circunferencia: TypeAlias = tuple[Ponto, float]
+
+# Uma elipse de eixos paralelos aos eixos coordenados é guardada como a tupla
+# (centro, a, b, eixo) (notebook 11): a é o semieixo MAIOR, b o semieixo menor
+# (a >= b > 0) e eixo diz onde está o eixo maior: "x" (horizontal) ou "y" (vertical).
+# Por exemplo, x²/25 + y²/9 = 1 é ((0, 0), 5, 3, "x").
+Elipse: TypeAlias = tuple[Ponto, float, float, str]
 
 # O sinal de menos dos textos de equações: o "−" tipográfico, mais longo que o "-".
 _MENOS = "−"
@@ -394,6 +403,62 @@ def _pontos_da_circunferencia(
     cx, cy = _como_ponto_2d(centro)
     t = np.linspace(0, 2 * np.pi, quantidade + 1)
     return cx + raio * np.cos(t), cy + raio * np.sin(t)
+
+
+def _como_elipse(elipse: Elipse) -> tuple[np.ndarray, float, float, str]:
+    """Confere que a elipse é uma tupla (centro, a, b, eixo) válida e devolve as partes.
+
+    Regras (notebook 11): a e b positivos, a >= b (a é sempre o semieixo MAIOR) e
+    eixo igual a "x" (eixo maior horizontal) ou "y" (eixo maior vertical).
+    """
+    try:
+        centro, a, b, eixo = elipse
+        a, b = float(a), float(b)
+    except (TypeError, ValueError):
+        raise ValueError(
+            "Uma elipse é guardada como a tupla (centro, a, b, eixo), por exemplo "
+            f'((0, 0), 5, 3, "x"), mas recebi {elipse!r}.'
+        ) from None
+    if eixo not in ("x", "y"):
+        raise ValueError(
+            'O eixo da elipse precisa ser "x" (eixo maior horizontal) ou "y" (eixo '
+            f"maior vertical), mas recebi {eixo!r}."
+        )
+    if a <= 0 or b <= 0:
+        raise ValueError("Os semieixos a e b de uma elipse precisam ser positivos.")
+    if a < b - TOLERANCIA:
+        raise ValueError(
+            f"Na tupla (centro, a, b, eixo), a é o semieixo MAIOR, mas recebi a = "
+            f"{_formatar_numero(a)} e b = {_formatar_numero(b)}. Troque os dois e "
+            "escolha o eixo do lado maior (\"x\" ou \"y\")."
+        )
+    return _como_ponto_2d(centro), a, b, eixo
+
+
+def _semieixos_na_horizontal_e_na_vertical(elipse: Elipse) -> tuple[float, float]:
+    """Devolve (semieixo horizontal, semieixo vertical) da elipse.
+
+    Com o eixo maior horizontal ("x"), são (a, b); com o eixo maior vertical ("y"),
+    são (b, a). Os quadrados desses números são os denominadores da equação reduzida.
+    """
+    _, a, b, eixo = _como_elipse(elipse)
+    return (a, b) if eixo == "x" else (b, a)
+
+
+def _pontos_da_elipse(
+    elipse: Elipse, quantidade: int = 300
+) -> tuple[np.ndarray, np.ndarray]:
+    """Devolve os x e os y de `quantidade` pontos da elipse (o último repete o
+    primeiro, para a linha se fechar).
+
+    Usa as equações paramétricas da elipse, x = x0 + (semieixo horizontal)·cos t e
+    y = y0 + (semieixo vertical)·sen t, estudadas no notebook 11: é a circunferência
+    "achatada".
+    """
+    centro, _, _, _ = _como_elipse(elipse)
+    horizontal, vertical = _semieixos_na_horizontal_e_na_vertical(elipse)
+    t = np.linspace(0, 2 * np.pi, quantidade + 1)
+    return centro[0] + horizontal * np.cos(t), centro[1] + vertical * np.sin(t)
 
 
 def _recortar_reta_na_janela(
@@ -1361,6 +1426,89 @@ def desenhar_circunferencia(
     return fig
 
 
+def desenhar_elipse(
+    fig: go.Figure,
+    elipse: Elipse,
+    rotulo: str | None = None,
+    cor: str | None = None,
+    espessura: float = 2,
+    tracejado: bool = False,
+    preenchido: bool = False,
+    opacidade: float = 0.15,
+    mostrar_centro: bool = True,
+    mostrar_equacao: bool = False,
+    informar_ao_passar_o_mouse: bool = True,
+) -> go.Figure:
+    """Desenha a elipse de eixos paralelos aos eixos coordenados.
+
+    Como na circunferência, o computador liga 300 pontos da elipse com segmentos bem
+    curtos. Os pontos vêm das equações paramétricas, x = x0 + a·cos t e
+    y = y0 + b·sen t (com a e b trocados quando o eixo maior é vertical), estudadas
+    no notebook 11. Desenhar a partir de (centro, a, b, eixo) NÃO é o conteúdo do
+    notebook 11; por isso esta função pode ser usada já nele.
+
+    A função NÃO marca os focos: calculá-los é conteúdo do notebook 11. Desenhe-os
+    com `desenhar_ponto`.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        elipse: a tupla (centro, a, b, eixo), com a >= b > 0 e eixo "x" ou "y".
+        rotulo: nome da elipse, por exemplo "ε" (opcional). Fica centralizado logo
+            acima do ponto mais alto da elipse.
+        cor: cor da linha (e do interior). Se não for informada, usa CORES["reta"].
+        espessura: espessura da linha.
+        tracejado: se True, desenha a linha tracejada.
+        preenchido: se True, pinta o interior de leve.
+        opacidade: opacidade do interior, de 0 a 1 (só vale com preenchido=True).
+        mostrar_centro: se True, marca o centro com um ponto pequeno (com as
+            coordenadas ao passar o mouse).
+        mostrar_equacao: se True, o rótulo inclui a equação reduzida, por exemplo
+            "ε: x²/25 + y²/9 = 1".
+        informar_ao_passar_o_mouse: se True, a equação reduzida aparece ao passar o
+            mouse sobre a linha.
+
+    Retorna:
+        A mesma figura, com a elipse desenhada.
+
+    Levanta:
+        ValueError: se a ou b não forem positivos, se a < b ou se o eixo não for
+            "x" nem "y".
+
+    Exemplo:
+        >>> fig = desenhar_elipse(fig, ((0, 0), 5, 3, "x"), rotulo="ε",
+        ...                       mostrar_equacao=True)
+    """
+    centro, _, _, _ = _como_elipse(elipse)
+    _, vertical = _semieixos_na_horizontal_e_na_vertical(elipse)
+    cor = cor or CORES["reta"]
+    equacao = texto_equacao_elipse(elipse)
+    xs, ys = _pontos_da_elipse(elipse, quantidade=300)
+    fig.add_trace(
+        go.Scatter(
+            x=xs, y=ys,
+            mode="lines",
+            # "toself" pinta a região cercada pela própria linha: o interior da elipse.
+            fill="toself" if preenchido else None,
+            fillcolor=_cor_transparente(cor, opacidade) if preenchido else None,
+            line=dict(color=cor, width=espessura, dash="dash" if tracejado else "solid"),
+            hovertemplate=(equacao + "<extra></extra>") if informar_ao_passar_o_mouse
+            else None,
+            hoverinfo=None if informar_ao_passar_o_mouse else "skip",
+            showlegend=False,
+        )
+    )
+    if mostrar_centro:
+        fig = desenhar_ponto(fig, centro, cor=cor, tamanho=6)
+    texto = rotulo
+    if mostrar_equacao:
+        texto = f"{rotulo}: {equacao}" if rotulo else equacao
+    if texto:
+        # O texto fica centralizado logo acima do ponto mais alto da elipse.
+        fig = _escrever(fig, (centro[0], centro[1] + vertical), texto, cor, 14,
+                        posicao_do_texto="top center")
+    return fig
+
+
 def desenhar_vetor(
     fig: go.Figure,
     vetor: Ponto,
@@ -1863,7 +2011,7 @@ def texto_equacao_vertical(k: float, casas: int = 2) -> str:
 def _texto_quadrado_da_diferenca(variavel: str, valor: float, casas: int) -> str:
     """Escreve (variavel − valor)² de um jeito limpo: "(x − 2)²", "(y + 1)²" ou "x²".
 
-    Usada pelo texto da equação reduzida da circunferência.
+    Usada pelos textos das equações reduzidas da circunferência e da elipse.
     """
     numero = _formatar_valor_absoluto(valor, casas)
     if numero == "0":
@@ -1930,6 +2078,40 @@ def texto_equacao_circunferencia_geral(
     """
     termos = [(1, "x²"), (1, "y²"), (D, "x"), (E, "y"), (F, "")]
     return f"{_juntar_termos(termos, casas)} = 0"
+
+
+def texto_equacao_elipse(elipse: Elipse, casas: int = 2) -> str:
+    """Escreve a equação reduzida da elipse em texto limpo.
+
+    A função só ESCREVE a equação a partir de números já conhecidos (o centro e os
+    semieixos); ela não faz nenhuma conta de geometria e pode ser usada já no notebook
+    11. Os denominadores são os QUADRADOS dos semieixos: o a² fica embaixo da
+    variável do eixo maior.
+
+    Parâmetros:
+        elipse: a tupla (centro, a, b, eixo), com a >= b > 0 e eixo "x" ou "y".
+        casas: número máximo de casas decimais (inteiros aparecem sem casas).
+
+    Retorna:
+        O texto da equação, com vírgula decimal e o sinal de menos tipográfico (−).
+
+    Levanta:
+        ValueError: se a ou b não forem positivos, se a < b ou se o eixo não for
+            "x" nem "y".
+
+    Exemplo:
+        >>> texto_equacao_elipse(((0, 0), 5, 3, "x"))
+        'x²/25 + y²/9 = 1'
+        >>> texto_equacao_elipse(((2, -1), 5, 3, "x"))
+        '(x − 2)²/25 + (y + 1)²/9 = 1'
+    """
+    centro, _, _, _ = _como_elipse(elipse)
+    horizontal, vertical = _semieixos_na_horizontal_e_na_vertical(elipse)
+    parte_x = _texto_quadrado_da_diferenca("x", centro[0], casas)
+    parte_y = _texto_quadrado_da_diferenca("y", centro[1], casas)
+    denominador_x = _formatar_valor_absoluto(horizontal**2, casas)
+    denominador_y = _formatar_valor_absoluto(vertical**2, casas)
+    return f"{parte_x}/{denominador_x} + {parte_y}/{denominador_y} = 1"
 
 
 # ==================================================================================
@@ -4358,3 +4540,254 @@ def esferas_de_dandelin(semiabertura: float, traco: Reta) -> list[dict]:
         })
     esferas.sort(key=lambda esfera: esfera["centro"][1])
     return esferas
+
+
+# --- Elipse (notebook 11) ---
+# A elipse (centro, a, b, eixo) tem os focos sobre o eixo maior, a uma distância c do
+# centro, com a² = b² + c². A equação reduzida é (x − x0)²/a² + (y − y0)²/b² = 1 (com
+# a² e b² trocados de lugar quando o eixo maior é vertical), e o lado esquerdo dela
+# decide se um ponto está dentro (< 1), sobre (= 1) ou fora (> 1).
+def elementos_da_elipse(elipse: Elipse) -> dict:
+    """Calcula os elementos da elipse: semieixos, c, excentricidade, focos e vértices.
+
+    Deduzida no notebook 11 (Elipse).
+
+    c = √(a² − b²) e e = c / a. Os focos e os vértices A1, A2 ficam sobre o eixo
+    maior; B1, B2, sobre o eixo menor. Numa circunferência (a = b), c = 0: os dois
+    focos coincidem com o centro e e = 0.
+
+    Parâmetros:
+        elipse: a tupla (centro, a, b, eixo).
+
+    Retorna:
+        Um dicionário com as chaves "a", "b", "c", "e", "centro", "focos" (dois
+        pontos), "vertices_maior" (A1 e A2) e "vertices_menor" (B1 e B2). Os pontos
+        são tuplas (x, y), primeiro o de menor coordenada no eixo correspondente.
+
+    Levanta:
+        ValueError: se a ou b não forem positivos, se a < b ou se o eixo não for
+            "x" nem "y".
+
+    Exemplo:
+        >>> elementos_da_elipse(((0, 0), 5, 3, "x"))["focos"]
+        ((-4.0, 0.0), (4.0, 0.0))
+    """
+    centro, a, b, eixo = _como_elipse(elipse)
+    c = math.sqrt(max(a**2 - b**2, 0.0))   # o max evita a raiz de um "−0,0000001"
+    x0, y0 = float(centro[0]), float(centro[1])
+
+    def nos_dois_lados(distancia_ao_centro: float, no_eixo_x: bool) -> tuple:
+        """Os dois pontos a essa distância do centro, na horizontal ou na vertical."""
+        if no_eixo_x:
+            return ((x0 - distancia_ao_centro + 0.0, y0 + 0.0),
+                    (x0 + distancia_ao_centro + 0.0, y0 + 0.0))
+        return ((x0 + 0.0, y0 - distancia_ao_centro + 0.0),
+                (x0 + 0.0, y0 + distancia_ao_centro + 0.0))
+
+    maior_na_horizontal = eixo == "x"
+    return {
+        "a": a,
+        "b": b,
+        "c": c,
+        "e": c / a,
+        "centro": (x0 + 0.0, y0 + 0.0),
+        "focos": nos_dois_lados(c, maior_na_horizontal),
+        "vertices_maior": nos_dois_lados(a, maior_na_horizontal),
+        "vertices_menor": nos_dois_lados(b, not maior_na_horizontal),
+    }
+
+
+def elipse_por_focos(f1: Ponto, f2: Ponto, a: float) -> tuple:
+    """Encontra a elipse de focos F1 e F2 e semieixo maior a (a soma PF1 + PF2 é 2a).
+
+    Deduzida no notebook 11 (Elipse).
+
+    O centro é o ponto médio dos focos, c é metade da distância entre eles e
+    b = √(a² − c²). O eixo maior fica na reta dos focos.
+
+    Parâmetros:
+        f1, f2: os focos, como (x, y), numa mesma horizontal ou numa mesma vertical
+            (focos iguais dão uma circunferência).
+        a: o semieixo maior (metade do "barbante" do jardineiro).
+
+    Retorna:
+        A tupla (centro, a, b, eixo) da elipse.
+
+    Levanta:
+        ValueError: se os focos não estiverem numa mesma horizontal ou vertical (a
+            elipse seria girada), ou se 2a não for maior que a distância entre os
+            focos.
+
+    Exemplo:
+        >>> elipse_por_focos((-4, 0), (4, 0), 5)
+        ((0.0, 0.0), 5.0, 3.0, 'x')
+    """
+    p1, p2 = _como_ponto_2d(f1), _como_ponto_2d(f2)
+    mesma_horizontal = math.isclose(p1[1], p2[1], abs_tol=TOLERANCIA)
+    mesma_vertical = math.isclose(p1[0], p2[0], abs_tol=TOLERANCIA)
+    if not (mesma_horizontal or mesma_vertical):
+        raise ValueError(
+            "Focos fora de uma reta horizontal ou vertical: a elipse é girada "
+            "(notebook 14)."
+        )
+    distancia_focal = distancia(p1, p2)   # 2c
+    if 2 * a <= distancia_focal + TOLERANCIA and distancia_focal > TOLERANCIA:
+        raise ValueError(
+            f"O barbante é curto demais: 2a = {_formatar_numero(2 * a)} precisa ser "
+            f"maior que a distância entre os focos, {_formatar_numero(distancia_focal)}."
+        )
+    if a <= 0:
+        raise ValueError("O semieixo maior a precisa ser positivo.")
+    c = distancia_focal / 2
+    b = math.sqrt(a**2 - c**2)
+    centro = (p1 + p2) / 2
+    # Focos na mesma horizontal (ou iguais): eixo maior horizontal.
+    eixo = "x" if mesma_horizontal else "y"
+    return (float(centro[0]) + 0.0, float(centro[1]) + 0.0), float(a), b, eixo
+
+
+def valor_na_elipse(p: Ponto, elipse: Elipse) -> float:
+    """Calcula o lado esquerdo da equação reduzida da elipse no ponto P.
+
+    Deduzida no notebook 11 (Elipse).
+
+    Com o eixo maior horizontal: (x_P − x0)²/a² + (y_P − y0)²/b² (com a² e b²
+    trocados quando o eixo maior é vertical).
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        elipse: a tupla (centro, a, b, eixo).
+
+    Retorna:
+        O valor: menor que 1 dentro, 1 sobre a elipse e maior que 1 fora.
+
+    Exemplo:
+        >>> round(valor_na_elipse((2, 1), ((0, 0), 3, 2, "x")), 4)
+        0.6944
+    """
+    centro, _, _, _ = _como_elipse(elipse)
+    horizontal, vertical = _semieixos_na_horizontal_e_na_vertical(elipse)
+    x, y = _como_ponto_2d(p)
+    return float((x - centro[0]) ** 2 / horizontal**2
+                 + (y - centro[1]) ** 2 / vertical**2)
+
+
+def posicao_ponto_elipse(
+    p: Ponto, elipse: Elipse, tolerancia: float = TOLERANCIA
+) -> str:
+    """Diz se o ponto P é interior, está sobre ou é exterior à elipse.
+
+    Deduzida no notebook 11 (Elipse).
+
+    Compara o lado esquerdo da equação reduzida (`valor_na_elipse`) com 1.
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        elipse: a tupla (centro, a, b, eixo).
+        tolerancia: a tolerância para considerar o valor igual a 1.
+
+    Retorna:
+        Exatamente um destes textos: "interior", "sobre" ou "exterior".
+
+    Exemplo:
+        >>> posicao_ponto_elipse((3, 0), ((0, 0), 3, 2, "x"))
+        'sobre'
+    """
+    valor = valor_na_elipse(p, elipse)
+    if math.isclose(valor, 1, rel_tol=tolerancia, abs_tol=tolerancia):
+        return "sobre"
+    return "interior" if valor < 1 else "exterior"
+
+
+def ponto_da_elipse(elipse: Elipse, angulo: float) -> np.ndarray:
+    """Encontra o ponto da elipse que corresponde ao parâmetro t (em GRAUS).
+
+    Deduzida no notebook 11 (Elipse).
+
+    Equações paramétricas (eixo maior horizontal): x = x0 + a·cos t e
+    y = y0 + b·sen t. Atenção: t NÃO é o ângulo que o ponto faz com o eixo x; é o
+    ângulo do ponto da circunferência de raio a "antes do achatamento". As funções
+    do math trabalham em radianos: por isso a conversão.
+
+    Parâmetros:
+        elipse: a tupla (centro, a, b, eixo).
+        angulo: o parâmetro t, em graus.
+
+    Retorna:
+        O ponto, como array do NumPy.
+
+    Exemplo:
+        >>> ponto_da_elipse(((0, 0), 5, 3, "x"), 90)
+        array([0., 3.])
+    """
+    centro, _, _, _ = _como_elipse(elipse)
+    horizontal, vertical = _semieixos_na_horizontal_e_na_vertical(elipse)
+    t = math.radians(angulo)   # graus -> radianos, para o math.cos e o math.sin
+    ponto = np.array([centro[0] + horizontal * math.cos(t),
+                      centro[1] + vertical * math.sin(t)])
+    # cos 90° dá 6e-17 no computador, e não 0: arredondamos esses "quase zeros".
+    ponto[np.abs(ponto) < TOLERANCIA] = 0.0
+    return ponto + 0.0
+
+
+def tangente_a_elipse(p: Ponto, elipse: Elipse) -> tuple[float, float, float]:
+    """Encontra a reta tangente à elipse no ponto P (que está nela).
+
+    Deduzida no notebook 11 (Elipse).
+
+    Na equação reduzida, troca-se (x − x0)² por (x_P − x0)(x − x0) e (y − y0)² por
+    (y_P − y0)(y − y0): com o centro na origem e o eixo maior horizontal,
+    x_P·x/a² + y_P·y/b² = 1.
+
+    Parâmetros:
+        p: o ponto de tangência P, como (x, y), sobre a elipse.
+        elipse: a tupla (centro, a, b, eixo).
+
+    Retorna:
+        A tupla (a, b, c) da tangente (cuidado: estes a, b, c são os coeficientes da
+        reta, não os da elipse).
+
+    Levanta:
+        ValueError: se P não estiver sobre a elipse.
+
+    Exemplo:
+        >>> tangente_a_elipse((4, 1.8), ((0, 0), 5, 3, "x"))   # 4x + 5y − 25 = 0
+        (0.16, 0.2, -1.0)
+    """
+    if posicao_ponto_elipse(p, elipse, tolerancia=1e-7) != "sobre":
+        raise ValueError(
+            f"O ponto {_formatar_ponto('P', p)} não está sobre a elipse: só existe "
+            "tangente NUM ponto da elipse."
+        )
+    centro, _, _, _ = _como_elipse(elipse)
+    horizontal, vertical = _semieixos_na_horizontal_e_na_vertical(elipse)
+    x, y = _como_ponto_2d(p)
+    x0, y0 = centro
+    coef_x = (x - x0) / horizontal**2
+    coef_y = (y - y0) / vertical**2
+    # coef_x·(x − x0) + coef_y·(y − y0) − 1 = 0, com os parênteses desenvolvidos
+    termo = -coef_x * x0 - coef_y * y0 - 1
+    return (round(float(coef_x), 12) + 0.0, round(float(coef_y), 12) + 0.0,
+            round(float(termo), 12) + 0.0)
+
+
+def area_elipse(elipse: Elipse) -> float:
+    """Calcula a área da elipse: π·a·b.
+
+    Deduzida no notebook 11 (Elipse).
+
+    A elipse é a circunferência de raio a achatada pelo fator b/a, e a área fica
+    multiplicada pelo mesmo fator: π·a²·(b/a) = π·a·b.
+
+    Parâmetros:
+        elipse: a tupla (centro, a, b, eixo).
+
+    Retorna:
+        A área.
+
+    Exemplo:
+        >>> round(area_elipse(((0, 0), 4, 3, "x")), 4)   # 12π
+        37.6991
+    """
+    _, a, b, _ = _como_elipse(elipse)
+    return math.pi * a * b
