@@ -81,6 +81,9 @@ v10 — notebook 10: desenhar_poligonal; ferramentas classificar_secao_conica,
 v11 — notebook 11: desenhar_elipse, texto_equacao_elipse; ferramentas
      elementos_da_elipse, elipse_por_focos, valor_na_elipse, posicao_ponto_elipse,
      ponto_da_elipse, tangente_a_elipse, area_elipse
+v12 — notebook 12: desenhar_hiperbole, texto_equacao_hiperbole; ferramentas
+     elementos_da_hiperbole, hiperbole_por_focos, valor_na_hiperbole,
+     posicao_ponto_hiperbole, assintotas, tangente_a_hiperbole
 """
 
 # ==================================================================================
@@ -120,6 +123,13 @@ Circunferencia: TypeAlias = tuple[Ponto, float]
 # (a >= b > 0) e eixo diz onde está o eixo maior: "x" (horizontal) ou "y" (vertical).
 # Por exemplo, x²/25 + y²/9 = 1 é ((0, 0), 5, 3, "x").
 Elipse: TypeAlias = tuple[Ponto, float, float, str]
+
+# Uma hipérbole de eixos paralelos aos eixos coordenados é guardada como a tupla
+# (centro, a, b, eixo) (notebook 12): a é o semieixo REAL (metade da distância entre os
+# vértices), b o semieixo imaginário, e eixo diz onde está o eixo real (o dos focos):
+# "x" (horizontal) ou "y" (vertical). Aqui NÃO é exigido a >= b. Por exemplo,
+# x²/16 − y²/9 = 1 é ((0, 0), 4, 3, "x") e y²/9 − x²/16 = 1 é ((0, 0), 3, 4, "y").
+Hiperbole: TypeAlias = tuple[Ponto, float, float, str]
 
 # O sinal de menos dos textos de equações: o "−" tipográfico, mais longo que o "-".
 _MENOS = "−"
@@ -459,6 +469,81 @@ def _pontos_da_elipse(
     horizontal, vertical = _semieixos_na_horizontal_e_na_vertical(elipse)
     t = np.linspace(0, 2 * np.pi, quantidade + 1)
     return centro[0] + horizontal * np.cos(t), centro[1] + vertical * np.sin(t)
+
+
+def _como_hiperbole(hiperbole: Hiperbole) -> tuple[np.ndarray, float, float, str]:
+    """Confere que a hipérbole é uma tupla (centro, a, b, eixo) válida e devolve as partes.
+
+    Regras (notebook 12): a e b positivos (qualquer um pode ser o maior) e eixo igual a
+    "x" (eixo real horizontal) ou "y" (eixo real vertical).
+    """
+    try:
+        centro, a, b, eixo = hiperbole
+        a, b = float(a), float(b)
+    except (TypeError, ValueError):
+        raise ValueError(
+            "Uma hipérbole é guardada como a tupla (centro, a, b, eixo), por exemplo "
+            f'((0, 0), 4, 3, "x"), mas recebi {hiperbole!r}.'
+        ) from None
+    if eixo not in ("x", "y"):
+        raise ValueError(
+            'O eixo da hipérbole precisa ser "x" (eixo real horizontal) ou "y" (eixo '
+            f"real vertical), mas recebi {eixo!r}."
+        )
+    if a <= 0 or b <= 0:
+        raise ValueError("Os semieixos a e b de uma hipérbole precisam ser positivos.")
+    return _como_ponto_2d(centro), a, b, eixo
+
+
+def _pontos_dos_ramos_da_hiperbole(
+    hiperbole: Hiperbole,
+    x_min: float,
+    x_max: float,
+    y_min: float,
+    y_max: float,
+    quantidade: int = 801,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Devolve os x e os y dos pontos de cada ramo que aparecem perto da janela.
+
+    Usa uma parametrização com as funções hiperbólicas cosh e senh (cosseno e seno
+    hiperbólicos), que você vai conhecer no módulo 11: com o eixo real horizontal,
+    x = x0 ± a·cosh s e y = y0 + b·senh s. Ela funciona porque cosh² s − senh² s = 1,
+    do mesmo jeito que cos² t + sen² t = 1 funciona para a elipse. (No notebook 12 você
+    vê outra parametrização, com secante e tangente.)
+
+    O parâmetro s vai de −s_max a s_max, com s_max grande o bastante para a curva sair
+    da janela. Depois, ficam só os pontos de uma janela um pouco maior que a visível: o
+    Plotly corta o que sobra na borda, e a linha não termina antes da borda.
+
+    Retorna uma lista com um par (xs, ys) para cada ramo que aparece (0, 1 ou 2 ramos).
+    """
+    centro, a, b, eixo = _como_hiperbole(hiperbole)
+    x0, y0 = centro
+    # A janela "com folga": metade do tamanho visível a mais para cada lado.
+    folga_x, folga_y = 0.5 * (x_max - x_min), 0.5 * (y_max - y_min)
+    x_min, x_max = x_min - folga_x, x_max + folga_x
+    y_min, y_max = y_min - folga_y, y_max + folga_y
+    # Até onde a curva precisa ir: a maior distância do centro até a janela com folga.
+    alcance_x = max(abs(x_min - x0), abs(x_max - x0))
+    alcance_y = max(abs(y_min - y0), abs(y_max - y0))
+    if eixo == "x":
+        # x = x0 ± a·cosh s precisa passar de alcance_x; y = y0 + b·senh s, de alcance_y.
+        s_max = max(math.acosh(max(alcance_x / a, 1.0)), math.asinh(alcance_y / b))
+    else:
+        s_max = max(math.acosh(max(alcance_y / a, 1.0)), math.asinh(alcance_x / b))
+    s = np.linspace(-s_max - 0.1, s_max + 0.1, quantidade)
+    ramos = []
+    for lado in (-1, 1):   # o ramo da esquerda (ou de baixo) e o da direita (ou de cima)
+        if eixo == "x":
+            xs, ys = x0 + lado * a * np.cosh(s), y0 + b * np.sinh(s)
+        else:
+            xs, ys = x0 + b * np.sinh(s), y0 + lado * a * np.cosh(s)
+        dentro = (xs >= x_min) & (xs <= x_max) & (ys >= y_min) & (ys <= y_max)
+        # Os pontos de um ramo que caem numa janela retangular formam um único pedaço
+        # seguido da lista, então basta ficar com eles.
+        if np.count_nonzero(dentro) >= 2:
+            ramos.append((xs[dentro], ys[dentro]))
+    return ramos
 
 
 def _recortar_reta_na_janela(
@@ -1509,6 +1594,96 @@ def desenhar_elipse(
     return fig
 
 
+def desenhar_hiperbole(
+    fig: go.Figure,
+    hiperbole: Hiperbole,
+    rotulo: str | None = None,
+    cor: str | None = None,
+    espessura: float = 2,
+    tracejado: bool = False,
+    mostrar_centro: bool = True,
+    mostrar_equacao: bool = False,
+) -> go.Figure:
+    """Desenha os dois ramos da hipérbole de eixos paralelos aos eixos coordenados.
+
+    A hipérbole não é fechada: os ramos vão até o infinito. Por isso cada ramo é
+    desenhado só até a borda da janela da figura (lida dos intervalos usados em
+    `criar_plano_cartesiano`). Cada ramo é uma linha separada, feita com centenas de
+    pontos bem próximos.
+
+    Os pontos vêm de uma parametrização com as funções hiperbólicas cosh e senh
+    (cosseno e seno hiperbólicos), que você vai conhecer no módulo 11; no notebook 12
+    você vê outra parametrização, com secante e tangente. Desenhar a partir de
+    (centro, a, b, eixo) NÃO é o conteúdo do notebook 12; por isso esta função pode ser
+    usada já nele.
+
+    A função NÃO desenha os focos nem as assíntotas: calculá-los é conteúdo do
+    notebook 12. Desenhe-os com `desenhar_ponto` e `desenhar_reta_da_equacao`.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        hiperbole: a tupla (centro, a, b, eixo), com a > 0, b > 0 e eixo "x" ou "y"
+            (a direção do eixo real, o dos focos).
+        rotulo: nome da hipérbole, por exemplo "H" (opcional). Fica ao lado do
+            vértice do ramo da direita (ou do ramo de cima, com o eixo real vertical).
+        cor: cor da linha. Se não for informada, usa CORES["reta"].
+        espessura: espessura da linha.
+        tracejado: se True, desenha a linha tracejada.
+        mostrar_centro: se True, marca o centro com um ponto pequeno (com as
+            coordenadas ao passar o mouse).
+        mostrar_equacao: se True, o rótulo inclui a equação reduzida, por exemplo
+            "H: x²/16 − y²/9 = 1". A equação também aparece ao passar o mouse sobre
+            os ramos.
+
+    Retorna:
+        A mesma figura, com os ramos desenhados (só os que aparecem na janela).
+
+    Levanta:
+        ValueError: se a ou b não forem positivos, se o eixo não for "x" nem "y", ou
+            se a figura não tiver os intervalos dos eixos definidos.
+
+    Exemplo:
+        >>> fig = criar_plano_cartesiano(x_min=-10, x_max=10, y_min=-8, y_max=8)
+        >>> fig = desenhar_hiperbole(fig, ((0, 0), 4, 3, "x"), rotulo="H",
+        ...                          mostrar_equacao=True)
+    """
+    centro, a, _, eixo = _como_hiperbole(hiperbole)
+    if fig.layout.xaxis.range is None or fig.layout.yaxis.range is None:
+        raise ValueError(
+            "A figura precisa ter os intervalos dos eixos definidos: crie-a com "
+            "criar_plano_cartesiano."
+        )
+    x_min, x_max = fig.layout.xaxis.range
+    y_min, y_max = fig.layout.yaxis.range
+    cor = cor or CORES["reta"]
+    equacao = texto_equacao_hiperbole(hiperbole)
+    for xs, ys in _pontos_dos_ramos_da_hiperbole(hiperbole, x_min, x_max, y_min, y_max):
+        fig.add_trace(
+            go.Scatter(
+                x=xs, y=ys,
+                mode="lines",
+                line=dict(color=cor, width=espessura,
+                          dash="dash" if tracejado else "solid"),
+                hovertemplate=equacao + "<extra></extra>",
+                showlegend=False,
+            )
+        )
+    if mostrar_centro:
+        fig = desenhar_ponto(fig, centro, cor=cor, tamanho=6)
+    texto = rotulo
+    if mostrar_equacao:
+        texto = f"{rotulo}: {equacao}" if rotulo else equacao
+    if texto:
+        # O texto fica ao lado do vértice do ramo da direita (ou de cima).
+        if eixo == "x":
+            fig = _escrever(fig, (centro[0] + a, centro[1]), "  " + texto, cor, 14,
+                            posicao_do_texto="middle right")
+        else:
+            fig = _escrever(fig, (centro[0], centro[1] + a), texto, cor, 14,
+                            posicao_do_texto="bottom center")
+    return fig
+
+
 def desenhar_vetor(
     fig: go.Figure,
     vetor: Ponto,
@@ -2112,6 +2287,40 @@ def texto_equacao_elipse(elipse: Elipse, casas: int = 2) -> str:
     denominador_x = _formatar_valor_absoluto(horizontal**2, casas)
     denominador_y = _formatar_valor_absoluto(vertical**2, casas)
     return f"{parte_x}/{denominador_x} + {parte_y}/{denominador_y} = 1"
+
+
+def texto_equacao_hiperbole(hiperbole: Hiperbole, casas: int = 2) -> str:
+    """Escreve a equação reduzida da hipérbole em texto limpo.
+
+    A função só ESCREVE a equação a partir de números já conhecidos (o centro e os
+    semieixos); ela não faz nenhuma conta de geometria e pode ser usada já no notebook
+    12. O termo POSITIVO é o da variável do eixo real, com a² embaixo dele; o termo
+    negativo tem b² embaixo.
+
+    Parâmetros:
+        hiperbole: a tupla (centro, a, b, eixo), com a > 0, b > 0 e eixo "x" ou "y".
+        casas: número máximo de casas decimais (inteiros aparecem sem casas).
+
+    Retorna:
+        O texto da equação, com vírgula decimal e o sinal de menos tipográfico (−).
+
+    Levanta:
+        ValueError: se a ou b não forem positivos ou se o eixo não for "x" nem "y".
+
+    Exemplo:
+        >>> texto_equacao_hiperbole(((0, 0), 4, 3, "x"))
+        'x²/16 − y²/9 = 1'
+        >>> texto_equacao_hiperbole(((0, 0), 3, 4, "y"))
+        'y²/9 − x²/16 = 1'
+    """
+    centro, a, b, eixo = _como_hiperbole(hiperbole)
+    parte_x = _texto_quadrado_da_diferenca("x", centro[0], casas)
+    parte_y = _texto_quadrado_da_diferenca("y", centro[1], casas)
+    denominador_a = _formatar_valor_absoluto(a**2, casas)
+    denominador_b = _formatar_valor_absoluto(b**2, casas)
+    if eixo == "x":
+        return f"{parte_x}/{denominador_a} {_MENOS} {parte_y}/{denominador_b} = 1"
+    return f"{parte_y}/{denominador_a} {_MENOS} {parte_x}/{denominador_b} = 1"
 
 
 # ==================================================================================
@@ -4791,3 +5000,234 @@ def area_elipse(elipse: Elipse) -> float:
     """
     _, a, b, _ = _como_elipse(elipse)
     return math.pi * a * b
+
+
+# --- Hipérbole (notebook 12) ---
+# A hipérbole (centro, a, b, eixo) tem os focos sobre o eixo real, a uma distância c do
+# centro, com c² = a² + b². A equação reduzida é (x − x0)²/a² − (y − y0)²/b² = 1 (com x
+# e y trocados de papel quando o eixo real é vertical), e o lado esquerdo dela decide se
+# um ponto está entre os ramos (< 1), sobre (= 1) ou na região de um dos focos (> 1).
+def assintotas(hiperbole: Hiperbole) -> tuple[tuple[float, float, float], ...]:
+    """Encontra as duas assíntotas da hipérbole, como retas (a, b, c).
+
+    Deduzida no notebook 12 (Hipérbole).
+
+    Com o eixo real horizontal: y − y0 = ±(b/a)(x − x0), ou seja,
+    b(x − x0) − a(y − y0) = 0 e b(x − x0) + a(y − y0) = 0. Com o eixo real vertical:
+    y − y0 = ±(a/b)(x − x0). São as retas das diagonais do retângulo fundamental.
+
+    Parâmetros:
+        hiperbole: a tupla (centro, a, b, eixo).
+
+    Retorna:
+        Uma tupla com as duas retas (a, b, c) (cuidado: estes a, b, c são os
+        coeficientes das retas, não os da hipérbole); primeiro a de inclinação
+        positiva.
+
+    Exemplo:
+        >>> assintotas(((0, 0), 4, 3, "x"))   # 3x − 4y = 0 e 3x + 4y = 0
+        ((3.0, -4.0, 0.0), (3.0, 4.0, 0.0))
+    """
+    centro, a, b, eixo = _como_hiperbole(hiperbole)
+    x0, y0 = float(centro[0]), float(centro[1])
+    # Na forma p(x − x0) ∓ q(y − y0) = 0, a inclinação das assíntotas é ±p/q.
+    p, q = (b, a) if eixo == "x" else (a, b)
+    return ((p, -q, -p * x0 + q * y0 + 0.0), (p, q, -p * x0 - q * y0 + 0.0))
+
+
+def elementos_da_hiperbole(hiperbole: Hiperbole) -> dict:
+    """Calcula os elementos da hipérbole: semieixos, c, excentricidade, focos, vértices
+    e assíntotas.
+
+    Deduzida no notebook 12 (Hipérbole).
+
+    c = √(a² + b²) e e = c / a (sempre maior que 1). Os focos e os vértices A1, A2
+    ficam sobre o eixo real.
+
+    Parâmetros:
+        hiperbole: a tupla (centro, a, b, eixo).
+
+    Retorna:
+        Um dicionário com as chaves "a", "b", "c", "e", "centro", "focos" (dois
+        pontos), "vertices" (A1 e A2) e "assintotas" (duas retas (a, b, c)). Os pontos
+        são tuplas (x, y), primeiro o de menor coordenada no eixo real.
+
+    Levanta:
+        ValueError: se a ou b não forem positivos ou se o eixo não for "x" nem "y".
+
+    Exemplo:
+        >>> elementos_da_hiperbole(((0, 0), 4, 3, "x"))["focos"]
+        ((-5.0, 0.0), (5.0, 0.0))
+    """
+    centro, a, b, eixo = _como_hiperbole(hiperbole)
+    c = math.sqrt(a**2 + b**2)
+    x0, y0 = float(centro[0]), float(centro[1])
+
+    def nos_dois_lados(distancia_ao_centro: float) -> tuple:
+        """Os dois pontos a essa distância do centro, sobre o eixo real."""
+        if eixo == "x":
+            return ((x0 - distancia_ao_centro + 0.0, y0 + 0.0),
+                    (x0 + distancia_ao_centro + 0.0, y0 + 0.0))
+        return ((x0 + 0.0, y0 - distancia_ao_centro + 0.0),
+                (x0 + 0.0, y0 + distancia_ao_centro + 0.0))
+
+    return {
+        "a": a,
+        "b": b,
+        "c": c,
+        "e": c / a,
+        "centro": (x0 + 0.0, y0 + 0.0),
+        "focos": nos_dois_lados(c),
+        "vertices": nos_dois_lados(a),
+        "assintotas": assintotas(hiperbole),
+    }
+
+
+def hiperbole_por_focos(f1: Ponto, f2: Ponto, a: float) -> tuple:
+    """Encontra a hipérbole de focos F1 e F2 e semieixo real a (|PF1 − PF2| = 2a).
+
+    Deduzida no notebook 12 (Hipérbole).
+
+    O centro é o ponto médio dos focos, c é metade da distância entre eles e
+    b = √(c² − a²). O eixo real fica na reta dos focos.
+
+    Parâmetros:
+        f1, f2: os focos, como (x, y), distintos e numa mesma horizontal ou numa
+            mesma vertical.
+        a: o semieixo real (metade da diferença constante das distâncias).
+
+    Retorna:
+        A tupla (centro, a, b, eixo) da hipérbole.
+
+    Levanta:
+        ValueError: se os focos forem iguais ou não estiverem numa mesma horizontal
+            ou vertical (a hipérbole seria girada), se a não for positivo, ou se 2a
+            não for menor que a distância entre os focos.
+
+    Exemplo:
+        >>> hiperbole_por_focos((-13, 0), (13, 0), 5)
+        ((0.0, 0.0), 5.0, 12.0, 'x')
+    """
+    p1, p2 = _como_ponto_2d(f1), _como_ponto_2d(f2)
+    distancia_focal = distancia(p1, p2)   # 2c
+    if distancia_focal < TOLERANCIA:
+        raise ValueError("Os dois focos de uma hipérbole precisam ser pontos distintos.")
+    mesma_horizontal = math.isclose(p1[1], p2[1], abs_tol=TOLERANCIA)
+    mesma_vertical = math.isclose(p1[0], p2[0], abs_tol=TOLERANCIA)
+    if not (mesma_horizontal or mesma_vertical):
+        raise ValueError(
+            "Focos fora de uma reta horizontal ou vertical: a hipérbole é girada "
+            "(notebook 14)."
+        )
+    if a <= 0:
+        raise ValueError("O semieixo real a precisa ser positivo.")
+    if 2 * a >= distancia_focal - TOLERANCIA:
+        raise ValueError(
+            f"A diferença 2a = {_formatar_numero(2 * a)} precisa ser MENOR que a "
+            f"distância entre os focos, {_formatar_numero(distancia_focal)}: num "
+            "triângulo PF1F2, a diferença de dois lados é sempre menor que o terceiro."
+        )
+    c = distancia_focal / 2
+    b = math.sqrt(c**2 - a**2)
+    centro = (p1 + p2) / 2
+    eixo = "x" if mesma_horizontal else "y"
+    return (float(centro[0]) + 0.0, float(centro[1]) + 0.0), float(a), b, eixo
+
+
+def valor_na_hiperbole(p: Ponto, hiperbole: Hiperbole) -> float:
+    """Calcula o lado esquerdo da equação reduzida da hipérbole no ponto P.
+
+    Deduzida no notebook 12 (Hipérbole).
+
+    Com o eixo real horizontal: (x_P − x0)²/a² − (y_P − y0)²/b²; com o eixo real
+    vertical: (y_P − y0)²/a² − (x_P − x0)²/b².
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        hiperbole: a tupla (centro, a, b, eixo).
+
+    Retorna:
+        O valor: menor que 1 entre os ramos, 1 sobre a hipérbole e maior que 1 na
+        região de um dos focos.
+
+    Exemplo:
+        >>> valor_na_hiperbole((5, 0), ((0, 0), 4, 3, "x"))
+        1.5625
+    """
+    centro, a, b, eixo = _como_hiperbole(hiperbole)
+    x, y = _como_ponto_2d(p)
+    dx, dy = x - centro[0], y - centro[1]
+    if eixo == "x":
+        return float(dx**2 / a**2 - dy**2 / b**2)
+    return float(dy**2 / a**2 - dx**2 / b**2)
+
+
+def posicao_ponto_hiperbole(
+    p: Ponto, hiperbole: Hiperbole, tolerancia: float = TOLERANCIA
+) -> str:
+    """Diz se o ponto P está sobre a hipérbole, na região de um foco ou entre os ramos.
+
+    Deduzida no notebook 12 (Hipérbole).
+
+    Compara o lado esquerdo da equação reduzida (`valor_na_hiperbole`) com 1: maior
+    que 1 é a região "de dentro" de um ramo, a que contém um foco; menor que 1 é a
+    região entre os dois ramos, a que contém o centro.
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        hiperbole: a tupla (centro, a, b, eixo).
+        tolerancia: a tolerância para considerar o valor igual a 1.
+
+    Retorna:
+        Exatamente um destes textos: "sobre", "regiao dos focos" ou "entre os ramos".
+
+    Exemplo:
+        >>> posicao_ponto_hiperbole((0, 0), ((0, 0), 4, 3, "x"))
+        'entre os ramos'
+    """
+    valor = valor_na_hiperbole(p, hiperbole)
+    if math.isclose(valor, 1, rel_tol=tolerancia, abs_tol=tolerancia):
+        return "sobre"
+    return "regiao dos focos" if valor > 1 else "entre os ramos"
+
+
+def tangente_a_hiperbole(p: Ponto, hiperbole: Hiperbole) -> tuple[float, float, float]:
+    """Encontra a reta tangente à hipérbole no ponto P (que está nela).
+
+    Deduzida no notebook 12 (Hipérbole).
+
+    Como na elipse, troca-se (x − x0)² por (x_P − x0)(x − x0) e (y − y0)² por
+    (y_P − y0)(y − y0): com o centro na origem e o eixo real horizontal,
+    x_P·x/a² − y_P·y/b² = 1.
+
+    Parâmetros:
+        p: o ponto de tangência P, como (x, y), sobre a hipérbole.
+        hiperbole: a tupla (centro, a, b, eixo).
+
+    Retorna:
+        A tupla (a, b, c) da tangente (cuidado: estes a, b, c são os coeficientes da
+        reta, não os da hipérbole).
+
+    Levanta:
+        ValueError: se P não estiver sobre a hipérbole.
+
+    Exemplo:
+        >>> tangente_a_hiperbole((5, 2.25), ((0, 0), 4, 3, "x"))   # 5x − 4y − 16 = 0
+        (0.3125, -0.25, -1.0)
+    """
+    if posicao_ponto_hiperbole(p, hiperbole, tolerancia=1e-7) != "sobre":
+        raise ValueError(
+            f"O ponto {_formatar_ponto('P', p)} não está sobre a hipérbole: só existe "
+            "tangente NUM ponto da hipérbole."
+        )
+    centro, a, b, eixo = _como_hiperbole(hiperbole)
+    x, y = _como_ponto_2d(p)
+    x0, y0 = centro
+    if eixo == "x":
+        coef_x, coef_y = (x - x0) / a**2, -(y - y0) / b**2
+    else:
+        coef_x, coef_y = -(x - x0) / b**2, (y - y0) / a**2
+    # coef_x·(x − x0) + coef_y·(y − y0) − 1 = 0, com os parênteses desenvolvidos
+    termo = -coef_x * x0 - coef_y * y0 - 1
+    return (round(float(coef_x), 12) + 0.0, round(float(coef_y), 12) + 0.0,
+            round(float(termo), 12) + 0.0)
