@@ -84,6 +84,9 @@ v11 — notebook 11: desenhar_elipse, texto_equacao_elipse; ferramentas
 v12 — notebook 12: desenhar_hiperbole, texto_equacao_hiperbole; ferramentas
      elementos_da_hiperbole, hiperbole_por_focos, valor_na_hiperbole,
      posicao_ponto_hiperbole, assintotas, tangente_a_hiperbole
+v13 — notebook 13: desenhar_parabola, texto_equacao_parabola; ferramentas
+     elementos_da_parabola, parabola_por_foco_e_diretriz,
+     parabola_da_funcao_quadratica, posicao_ponto_parabola, tangente_a_parabola
 """
 
 # ==================================================================================
@@ -130,6 +133,13 @@ Elipse: TypeAlias = tuple[Ponto, float, float, str]
 # "x" (horizontal) ou "y" (vertical). Aqui NÃO é exigido a >= b. Por exemplo,
 # x²/16 − y²/9 = 1 é ((0, 0), 4, 3, "x") e y²/9 − x²/16 = 1 é ((0, 0), 3, 4, "y").
 Hiperbole: TypeAlias = tuple[Ponto, float, float, str]
+
+# Uma parábola de eixo paralelo a um dos eixos coordenados é guardada como a tupla
+# (vertice, p, abertura) (notebook 13): p > 0 é o PARÂMETRO (a distância do foco à
+# diretriz) e abertura diz para onde a curva abre: "cima", "baixo", "direita" ou
+# "esquerda". Por exemplo, x² = 8y é ((0, 0), 4, "cima").
+Parabola: TypeAlias = tuple[Ponto, float, str]
+_ABERTURAS = ("cima", "baixo", "direita", "esquerda")
 
 # O sinal de menos dos textos de equações: o "−" tipográfico, mais longo que o "-".
 _MENOS = "−"
@@ -544,6 +554,93 @@ def _pontos_dos_ramos_da_hiperbole(
         if np.count_nonzero(dentro) >= 2:
             ramos.append((xs[dentro], ys[dentro]))
     return ramos
+
+
+def _como_parabola(parabola: Parabola) -> tuple[np.ndarray, float, str]:
+    """Confere que a parábola é uma tupla (vertice, p, abertura) válida e devolve as
+    partes.
+
+    Regras (notebook 13): p positivo e abertura igual a "cima", "baixo", "direita" ou
+    "esquerda".
+    """
+    try:
+        vertice, p, abertura = parabola
+        p = float(p)
+    except (TypeError, ValueError):
+        raise ValueError(
+            "Uma parábola é guardada como a tupla (vertice, p, abertura), por exemplo "
+            f'((0, 0), 4, "cima"), mas recebi {parabola!r}.'
+        ) from None
+    if abertura not in _ABERTURAS:
+        raise ValueError(
+            'A abertura da parábola precisa ser "cima", "baixo", "direita" ou '
+            f'"esquerda", mas recebi {abertura!r}.'
+        )
+    if p <= 0:
+        raise ValueError(
+            "O parâmetro p de uma parábola (a distância do foco à diretriz) precisa "
+            "ser positivo."
+        )
+    return _como_ponto_2d(vertice), p, abertura
+
+
+def _pontos_da_parabola(
+    parabola: Parabola,
+    x_min: float,
+    x_max: float,
+    y_min: float,
+    y_max: float,
+    trecho: tuple[float, float] | None = None,
+    quantidade: int = 801,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Devolve os x e os y dos pontos da parábola que aparecem perto da janela.
+
+    Usa as equações paramétricas mais simples possíveis: andamos t na direção
+    perpendicular ao eixo, a partir do vértice, e a outra coordenada sai da equação
+    reduzida. Para a parábola que abre para cima, x = x0 + t e y = y0 + t²/(2p); nas
+    outras aberturas, trocam-se o sinal e (nas "deitadas") os papéis de x e y.
+
+    O intervalo de t é escolhido para cobrir só a janela (com uma folga): assim os
+    pontos ficam concentrados na parte visível, e a curva sai lisa.
+
+    Parâmetros:
+        trecho: se dado, (t_min, t_max) limita os valores de t: só a parte da curva
+            com a coordenada perpendicular ao eixo entre x0 + t_min e x0 + t_max (ou
+            y0 + ..., nas deitadas) é desenhada.
+
+    Retorna o par (xs, ys), ou None se a parábola não aparecer na janela.
+    """
+    vertice, p, abertura = _como_parabola(parabola)
+    x0, y0 = vertice
+    folga_x, folga_y = 0.5 * (x_max - x_min), 0.5 * (y_max - y_min)
+    x_min, x_max = x_min - folga_x, x_max + folga_x
+    y_min, y_max = y_min - folga_y, y_max + folga_y
+    deitada = abertura in ("direita", "esquerda")
+    sentido = 1 if abertura in ("cima", "direita") else -1
+    # u: a coordenada perpendicular ao eixo (x nas "em pé", y nas deitadas);
+    # w: a coordenada ao longo do eixo. A curva é w = w0 + sentido·t²/(2p), u = u0 + t.
+    if deitada:
+        u0, w0 = y0, x0
+        u_min, u_max, w_min, w_max = y_min, y_max, x_min, x_max
+    else:
+        u0, w0 = x0, y0
+        u_min, u_max, w_min, w_max = x_min, x_max, y_min, y_max
+    # Até onde a curva vai ao longo do eixo dentro da janela: |t| <= √(2p·alcance).
+    alcance = (w_max - w0) if sentido == 1 else (w0 - w_min)
+    if alcance <= 0:
+        return None   # a janela fica toda "atrás" do vértice: a curva não aparece
+    t_limite = math.sqrt(2 * p * alcance)
+    t_inicio = max(-t_limite, u_min - u0)
+    t_fim = min(t_limite, u_max - u0)
+    if trecho is not None:
+        t_inicio = max(t_inicio, float(trecho[0]))
+        t_fim = min(t_fim, float(trecho[1]))
+    if t_inicio >= t_fim:
+        return None
+    t = np.linspace(t_inicio, t_fim, quantidade)
+    u = u0 + t
+    w = w0 + sentido * t**2 / (2 * p)
+    return (w, u) if deitada else (u, w)
 
 
 def _recortar_reta_na_janela(
@@ -1684,6 +1781,101 @@ def desenhar_hiperbole(
     return fig
 
 
+def desenhar_parabola(
+    fig: go.Figure,
+    parabola: Parabola,
+    rotulo: str | None = None,
+    cor: str | None = None,
+    espessura: float = 2,
+    tracejado: bool = False,
+    mostrar_vertice: bool = True,
+    mostrar_equacao: bool = False,
+    trecho: tuple[float, float] | None = None,
+) -> go.Figure:
+    """Desenha a parábola de eixo paralelo a um dos eixos coordenados.
+
+    A parábola não é fechada: ela vai até o infinito. Por isso é desenhada só até a
+    borda da janela da figura (lida dos intervalos usados em
+    `criar_plano_cartesiano`), com centenas de pontos bem próximos.
+
+    Os pontos vêm das equações paramétricas x = x0 + t e y = y0 ± t²/(2p) (com x e y
+    trocados de papel nas parábolas "deitadas"), que saem da equação reduzida
+    estudada no notebook 13. Desenhar a partir de (vertice, p, abertura) NÃO é o
+    conteúdo do notebook 13; por isso esta função pode ser usada já nele.
+
+    A função NÃO desenha o foco nem a diretriz: calculá-los é conteúdo do notebook 13.
+    Desenhe-os com `desenhar_ponto` e `desenhar_reta_da_equacao`.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        parabola: a tupla (vertice, p, abertura), com p > 0 e abertura "cima",
+            "baixo", "direita" ou "esquerda".
+        rotulo: nome da parábola, por exemplo "π" (opcional). Fica junto do vértice,
+            do lado de fora da curva.
+        cor: cor da linha. Se não for informada, usa CORES["reta"].
+        espessura: espessura da linha.
+        tracejado: se True, desenha a linha tracejada.
+        mostrar_vertice: se True, marca o vértice com um ponto pequeno (com as
+            coordenadas ao passar o mouse).
+        mostrar_equacao: se True, o rótulo inclui a equação reduzida, por exemplo
+            "π: x² = 8y". A equação também aparece ao passar o mouse sobre a curva.
+        trecho: se dado, (t_min, t_max) desenha só um pedaço da curva: aquele em que a
+            coordenada perpendicular ao eixo (o x, nas parábolas que abrem para cima
+            ou para baixo; o y, nas deitadas) fica entre "vértice + t_min" e
+            "vértice + t_max". Útil para desenhar o perfil de uma antena, que acaba
+            na borda do prato.
+
+    Retorna:
+        A mesma figura, com a parábola desenhada (só a parte que aparece na janela).
+
+    Levanta:
+        ValueError: se p não for positivo, se a abertura não for válida, ou se a
+            figura não tiver os intervalos dos eixos definidos.
+
+    Exemplo:
+        >>> fig = criar_plano_cartesiano(x_min=-8, x_max=8, y_min=-4, y_max=10)
+        >>> fig = desenhar_parabola(fig, ((0, 0), 4, "cima"), rotulo="π",
+        ...                         mostrar_equacao=True)
+    """
+    vertice, _, abertura = _como_parabola(parabola)
+    if fig.layout.xaxis.range is None or fig.layout.yaxis.range is None:
+        raise ValueError(
+            "A figura precisa ter os intervalos dos eixos definidos: crie-a com "
+            "criar_plano_cartesiano."
+        )
+    x_min, x_max = fig.layout.xaxis.range
+    y_min, y_max = fig.layout.yaxis.range
+    cor = cor or CORES["reta"]
+    equacao = texto_equacao_parabola(parabola)
+    pontos = _pontos_da_parabola(parabola, x_min, x_max, y_min, y_max, trecho=trecho)
+    if pontos is not None:
+        xs, ys = pontos
+        fig.add_trace(
+            go.Scatter(
+                x=xs, y=ys,
+                mode="lines",
+                line=dict(color=cor, width=espessura,
+                          dash="dash" if tracejado else "solid"),
+                hovertemplate=equacao + "<extra></extra>",
+                showlegend=False,
+            )
+        )
+    if mostrar_vertice:
+        fig = desenhar_ponto(fig, vertice, cor=cor, tamanho=6)
+    texto = rotulo
+    if mostrar_equacao:
+        texto = f"{rotulo}: {equacao}" if rotulo else equacao
+    if texto:
+        # O texto fica junto do vértice, do lado de FORA da curva (o lado oposto ao
+        # da abertura), para não ficar em cima dos braços da parábola.
+        posicoes = {"cima": ("bottom center", ""), "baixo": ("top center", ""),
+                    "direita": ("middle left", "  "), "esquerda": ("middle right", "  ")}
+        posicao, espaco = posicoes[abertura]
+        texto = texto + espaco if abertura == "direita" else espaco + texto
+        fig = _escrever(fig, vertice, texto, cor, 14, posicao_do_texto=posicao)
+    return fig
+
+
 def desenhar_vetor(
     fig: go.Figure,
     vetor: Ponto,
@@ -2321,6 +2513,59 @@ def texto_equacao_hiperbole(hiperbole: Hiperbole, casas: int = 2) -> str:
     if eixo == "x":
         return f"{parte_x}/{denominador_a} {_MENOS} {parte_y}/{denominador_b} = 1"
     return f"{parte_y}/{denominador_a} {_MENOS} {parte_x}/{denominador_b} = 1"
+
+
+def _texto_diferenca(variavel: str, valor: float, casas: int) -> str:
+    """Escreve (variavel − valor) de um jeito limpo: "(y − 1)", "(x + 3)" ou "y".
+
+    Usada pelo texto da equação reduzida da parábola (o lado do 1º grau).
+    """
+    numero = _formatar_valor_absoluto(valor, casas)
+    if numero == "0":
+        return variavel   # vértice com essa coordenada zero: sobra só o y (ou o x)
+    sinal = "+" if valor < 0 else _MENOS
+    return f"({variavel} {sinal} {numero})"
+
+
+def texto_equacao_parabola(parabola: Parabola, casas: int = 2) -> str:
+    """Escreve a equação reduzida da parábola em texto limpo.
+
+    A função só ESCREVE a equação a partir de números já conhecidos (o vértice, o
+    parâmetro e a abertura); ela não faz nenhuma conta de geometria e pode ser usada
+    já no notebook 13. A variável ao quadrado é a perpendicular ao eixo; o coeficiente
+    do outro lado é 2p, com sinal de menos quando a parábola abre para baixo ou para
+    a esquerda.
+
+    Parâmetros:
+        parabola: a tupla (vertice, p, abertura), com p > 0.
+        casas: número máximo de casas decimais (inteiros aparecem sem casas).
+
+    Retorna:
+        O texto da equação, com vírgula decimal e o sinal de menos tipográfico (−).
+
+    Levanta:
+        ValueError: se p não for positivo ou se a abertura não for válida.
+
+    Exemplo:
+        >>> texto_equacao_parabola(((0, 0), 4, "cima"))
+        'x² = 8y'
+        >>> texto_equacao_parabola(((2, 1), 4, "cima"))
+        '(x − 2)² = 8(y − 1)'
+    """
+    vertice, p, abertura = _como_parabola(parabola)
+    x0, y0 = vertice
+    if abertura in ("cima", "baixo"):
+        quadrado = _texto_quadrado_da_diferenca("x", x0, casas)
+        primeiro_grau = _texto_diferenca("y", y0, casas)
+    else:
+        quadrado = _texto_quadrado_da_diferenca("y", y0, casas)
+        primeiro_grau = _texto_diferenca("x", x0, casas)
+    # O coeficiente 2p: "1" não é escrito (x² = y) e o sinal vem da abertura.
+    numero = _formatar_valor_absoluto(2 * p, casas)
+    if numero == "1":
+        numero = ""
+    sinal = _MENOS if abertura in ("baixo", "esquerda") else ""
+    return f"{quadrado} = {sinal}{numero}{primeiro_grau}"
 
 
 # ==================================================================================
@@ -5229,5 +5474,218 @@ def tangente_a_hiperbole(p: Ponto, hiperbole: Hiperbole) -> tuple[float, float, 
         coef_x, coef_y = -(x - x0) / b**2, (y - y0) / a**2
     # coef_x·(x − x0) + coef_y·(y − y0) − 1 = 0, com os parênteses desenvolvidos
     termo = -coef_x * x0 - coef_y * y0 - 1
+    return (round(float(coef_x), 12) + 0.0, round(float(coef_y), 12) + 0.0,
+            round(float(termo), 12) + 0.0)
+
+
+# --- Parábola (notebook 13) ---
+# A parábola (vertice, p, abertura) tem o foco sobre o eixo, a p/2 do vértice, do lado
+# da abertura, e a diretriz a p/2 do vértice, do outro lado. A equação reduzida é
+# (x − x0)² = 2p(y − y0) quando ela abre para cima (com −2p para baixo, e com x e y
+# trocados de papel nas deitadas). Todo ponto P dela tem PF = PD (excentricidade 1).
+def _sentido_e_deitada(abertura: str) -> tuple[int, bool]:
+    """Devolve (sentido, deitada): sentido +1 para "cima"/"direita" e −1 para
+    "baixo"/"esquerda"; deitada é True para "direita"/"esquerda"."""
+    return (1 if abertura in ("cima", "direita") else -1,
+            abertura in ("direita", "esquerda"))
+
+
+def elementos_da_parabola(parabola: Parabola) -> dict:
+    """Calcula os elementos da parábola: vértice, parâmetro, foco, diretriz e eixo.
+
+    Deduzida no notebook 13 (Parábola).
+
+    O foco fica sobre o eixo, a p/2 do vértice, do lado para onde a parábola abre; a
+    diretriz é perpendicular ao eixo, a p/2 do vértice, do outro lado. Com o vértice
+    (x0, y0) e abertura para cima: foco (x0, y0 + p/2), diretriz y = y0 − p/2 e eixo
+    x = x0.
+
+    Parâmetros:
+        parabola: a tupla (vertice, p, abertura).
+
+    Retorna:
+        Um dicionário com as chaves "vertice" e "foco" (tuplas (x, y)), "p",
+        "abertura", "diretriz" e "eixo" (retas (a, b, c)) e "e" (sempre 1).
+
+    Levanta:
+        ValueError: se p não for positivo ou se a abertura não for válida.
+
+    Exemplo:
+        >>> elementos_da_parabola(((0, 0), 4, "cima"))["foco"]
+        (0.0, 2.0)
+    """
+    vertice, p, abertura = _como_parabola(parabola)
+    x0, y0 = float(vertice[0]), float(vertice[1])
+    sentido, deitada = _sentido_e_deitada(abertura)
+    if deitada:
+        foco = (x0 + sentido * p / 2 + 0.0, y0 + 0.0)
+        diretriz = (1.0, 0.0, -(x0 - sentido * p / 2) + 0.0)   # x = x0 ∓ p/2
+        eixo = (0.0, 1.0, -y0 + 0.0)                          # y = y0
+    else:
+        foco = (x0 + 0.0, y0 + sentido * p / 2 + 0.0)
+        diretriz = (0.0, 1.0, -(y0 - sentido * p / 2) + 0.0)   # y = y0 ∓ p/2
+        eixo = (1.0, 0.0, -x0 + 0.0)                          # x = x0
+    return {
+        "vertice": (x0 + 0.0, y0 + 0.0),
+        "p": p,
+        "abertura": abertura,
+        "foco": foco,
+        "diretriz": diretriz,
+        "eixo": eixo,
+        "e": 1.0,
+    }
+
+
+def parabola_por_foco_e_diretriz(foco: Ponto, diretriz: Reta) -> tuple:
+    """Encontra a parábola de foco F e diretriz d dados.
+
+    Deduzida no notebook 13 (Parábola).
+
+    O parâmetro p é a distância do foco à diretriz, o vértice é o ponto médio entre o
+    foco e o pé da perpendicular do foco sobre a diretriz, e a parábola abre para o
+    lado do foco.
+
+    Parâmetros:
+        foco: o foco F, como (x, y).
+        diretriz: a reta (a, b, c) da diretriz, horizontal (a = 0) ou vertical (b = 0).
+
+    Retorna:
+        A tupla (vertice, p, abertura) da parábola.
+
+    Levanta:
+        ValueError: se a diretriz não for horizontal nem vertical (a parábola seria
+            girada, assunto do notebook 14), ou se o foco estiver sobre a diretriz.
+
+    Exemplo:
+        >>> parabola_por_foco_e_diretriz((2, 3), (0, 1, 1))   # diretriz y = −1
+        ((2.0, 1.0), 4.0, 'cima')
+    """
+    fx, fy = _como_ponto_2d(foco)
+    a, b, c = _como_reta(diretriz)
+    if abs(a) < TOLERANCIA:
+        # Diretriz horizontal, y = k: a parábola abre para cima ou para baixo.
+        k = -c / b
+        if math.isclose(fy, k, abs_tol=TOLERANCIA):
+            raise ValueError("O foco está sobre a diretriz: não existe parábola assim.")
+        p = float(abs(fy - k))
+        vertice = (float(fx) + 0.0, float(fy + k) / 2 + 0.0)
+        abertura = "cima" if fy > k else "baixo"
+    elif abs(b) < TOLERANCIA:
+        # Diretriz vertical, x = k: a parábola abre para a direita ou para a esquerda.
+        k = -c / a
+        if math.isclose(fx, k, abs_tol=TOLERANCIA):
+            raise ValueError("O foco está sobre a diretriz: não existe parábola assim.")
+        p = float(abs(fx - k))
+        vertice = (float(fx + k) / 2 + 0.0, float(fy) + 0.0)
+        abertura = "direita" if fx > k else "esquerda"
+    else:
+        raise ValueError(
+            "Diretriz inclinada (nem horizontal nem vertical): a parábola é girada "
+            "(notebook 14)."
+        )
+    return vertice, float(p), abertura
+
+
+def parabola_da_funcao_quadratica(a: float, b: float, c: float) -> tuple:
+    """Encontra a parábola que é o gráfico de y = ax² + bx + c.
+
+    Deduzida no notebook 13 (Parábola).
+
+    O vértice vem das fórmulas do módulo 01, x_v = −b/(2a) e y_v = f(x_v); pela forma
+    canônica, (x − x_v)² = (1/a)(y − y_v), então 2p = 1/|a|. A parábola abre para cima
+    se a > 0 e para baixo se a < 0.
+
+    Parâmetros:
+        a, b, c: os coeficientes da função quadrática (cuidado: estes a, b, c são os da
+            função, não os de uma reta).
+
+    Retorna:
+        A tupla (vertice, p, abertura) da parábola.
+
+    Levanta:
+        ValueError: se a = 0 (o gráfico é uma reta).
+
+    Exemplo:
+        >>> parabola_da_funcao_quadratica(1, -4, 7)
+        ((2.0, 3.0), 0.5, 'cima')
+    """
+    if abs(a) < TOLERANCIA:
+        raise ValueError("Com a = 0 o gráfico é uma reta, não uma parábola.")
+    x_v = -b / (2 * a)
+    y_v = a * x_v**2 + b * x_v + c
+    p = 1 / (2 * abs(a))
+    return (x_v + 0.0, y_v + 0.0), p, "cima" if a > 0 else "baixo"
+
+
+def posicao_ponto_parabola(
+    p: Ponto, parabola: Parabola, tolerancia: float = TOLERANCIA
+) -> str:
+    """Diz se o ponto P é interior, está sobre ou é exterior à parábola.
+
+    Deduzida no notebook 13 (Parábola).
+
+    Compara a distância ao foco, PF, com a distância à diretriz, PD: o lado "de
+    dentro" é o do foco (PF < PD); o "de fora", o da diretriz (PF > PD).
+
+    Parâmetros:
+        p: o ponto P, como (x, y).
+        parabola: a tupla (vertice, p, abertura).
+        tolerancia: a tolerância para considerar PF igual a PD.
+
+    Retorna:
+        Exatamente um destes textos: "interior", "sobre" ou "exterior".
+
+    Exemplo:
+        >>> posicao_ponto_parabola((4, 2), ((0, 0), 4, "cima"))
+        'sobre'
+    """
+    elementos = elementos_da_parabola(parabola)
+    pf = distancia(p, elementos["foco"])
+    pd = distancia_ponto_reta(p, elementos["diretriz"])
+    if math.isclose(pf, pd, rel_tol=tolerancia, abs_tol=tolerancia):
+        return "sobre"
+    return "interior" if pf < pd else "exterior"
+
+
+def tangente_a_parabola(p: Ponto, parabola: Parabola) -> tuple[float, float, float]:
+    """Encontra a reta tangente à parábola no ponto P (que está nela).
+
+    Deduzida no notebook 13 (Parábola).
+
+    Na equação reduzida, troca-se o quadrado (x − x0)² por (x_P − x0)(x − x0) e o
+    termo do 1º grau 2(y − y0) por (y − y0) + (y_P − y0). Com o vértice na origem e
+    abertura para cima: x_P·x = p(y + y_P).
+
+    Parâmetros:
+        p: o ponto de tangência P, como (x, y), sobre a parábola.
+        parabola: a tupla (vertice, p, abertura).
+
+    Retorna:
+        A tupla (a, b, c) da tangente.
+
+    Levanta:
+        ValueError: se P não estiver sobre a parábola.
+
+    Exemplo:
+        >>> tangente_a_parabola((4, 2), ((0, 0), 4, "cima"))   # x − y − 2 = 0
+        (4.0, -4.0, -8.0)
+    """
+    if posicao_ponto_parabola(p, parabola, tolerancia=1e-7) != "sobre":
+        raise ValueError(
+            f"O ponto {_formatar_ponto('P', p)} não está sobre a parábola: só existe "
+            "tangente NUM ponto da parábola."
+        )
+    vertice, parametro, abertura = _como_parabola(parabola)
+    x, y = _como_ponto_2d(p)
+    x0, y0 = vertice
+    sentido, deitada = _sentido_e_deitada(abertura)
+    if deitada:
+        # (y_P − y0)(y − y0) − sentido·p·[(x − x0) + (x_P − x0)] = 0
+        coef_x, coef_y = -sentido * parametro, y - y0
+        termo = -coef_y * y0 + sentido * parametro * x0 - sentido * parametro * (x - x0)
+    else:
+        # (x_P − x0)(x − x0) − sentido·p·[(y − y0) + (y_P − y0)] = 0
+        coef_x, coef_y = x - x0, -sentido * parametro
+        termo = -coef_x * x0 + sentido * parametro * y0 - sentido * parametro * (y - y0)
     return (round(float(coef_x), 12) + 0.0, round(float(coef_y), 12) + 0.0,
             round(float(termo), 12) + 0.0)
