@@ -229,6 +229,8 @@ O módulo revisita objetos já estudados nos módulos 01, 04 e 06 (ponto, distâ
 - **[0712b_hiperbole_gabarito.ipynb](07_geometria_analitica_plana_e_espacial/0712b_hiperbole_gabarito.ipynb)** — gabarito comentado dos exercícios.
 - **[0713a_parabola.ipynb](07_geometria_analitica_plana_e_espacial/0713a_parabola.ipynb)** — Definição por foco e diretriz; parâmetro; equações reduzidas nas quatro aberturas; vértice deslocado; gráfico da função quadrática como parábola; posição de ponto; reta tangente e propriedade refletora.
 - **[0713b_parabola_gabarito.ipynb](07_geometria_analitica_plana_e_espacial/0713b_parabola_gabarito.ipynb)** — gabarito comentado dos exercícios.
+- **[0714a_translacao_rotacao_e_conica_geral.ipynb](07_geometria_analitica_plana_e_espacial/0714a_translacao_rotacao_e_conica_geral.ipynb)** — Translação e rotação de eixos; ângulo que elimina o termo xy; discriminante B² − 4AC, invariantes e classificação das cônicas, inclusive degeneradas; equação única por foco, diretriz e excentricidade; forma matricial.
+- **[0714b_translacao_rotacao_e_conica_geral_gabarito.ipynb](07_geometria_analitica_plana_e_espacial/0714b_translacao_rotacao_e_conica_geral_gabarito.ipynb)** — gabarito comentado dos exercícios.
 
 ## Como rodar localmente
 

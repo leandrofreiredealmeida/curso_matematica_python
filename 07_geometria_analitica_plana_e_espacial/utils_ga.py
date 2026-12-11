@@ -87,6 +87,11 @@ v12 — notebook 12: desenhar_hiperbole, texto_equacao_hiperbole; ferramentas
 v13 — notebook 13: desenhar_parabola, texto_equacao_parabola; ferramentas
      elementos_da_parabola, parabola_por_foco_e_diretriz,
      parabola_da_funcao_quadratica, posicao_ponto_parabola, tangente_a_parabola
+v14 — notebook 14: desenhar_conica_geral, texto_equacao_conica_geral,
+     desenhar_eixos_girados; ferramentas para_eixos_novos, para_eixos_originais,
+     transladar_equacao, rotacionar_equacao, angulo_que_elimina_xy,
+     discriminante_conica, classificar_conica, reduzir_conica,
+     conica_por_foco_diretriz, coeficientes_da_conica
 """
 
 # ==================================================================================
@@ -140,6 +145,12 @@ Hiperbole: TypeAlias = tuple[Ponto, float, float, str]
 # "esquerda". Por exemplo, x² = 8y é ((0, 0), 4, "cima").
 Parabola: TypeAlias = tuple[Ponto, float, str]
 _ABERTURAS = ("cima", "baixo", "direita", "esquerda")
+
+# A equação geral do 2º grau, Ax² + Bxy + Cy² + Dx + Ey + F = 0, é guardada como a
+# tupla de coeficientes (A, B, C, D, E, F), nesta ordem (notebook 14). Uma
+# circunferência, elipse, hipérbole ou parábola de qualquer posição (inclusive girada)
+# pode ser escrita assim. Por exemplo, xy = 1 é (0, 1, 0, 0, 0, -1).
+Conica: TypeAlias = Sequence[float]
 
 # O sinal de menos dos textos de equações: o "−" tipográfico, mais longo que o "-".
 _MENOS = "−"
@@ -641,6 +652,56 @@ def _pontos_da_parabola(
     u = u0 + t
     w = w0 + sentido * t**2 / (2 * p)
     return (w, u) if deitada else (u, w)
+
+
+def _como_conica(
+    coeficientes: Conica, exigir_segundo_grau: bool = True
+) -> tuple[float, float, float, float, float, float]:
+    """Confere que os coeficientes são seis números (A, B, C, D, E, F) e devolve-os.
+
+    Sem os termos do 2º grau (A = B = C = 0), a equação não é de uma cônica. Com
+    exigir_segundo_grau=False esse caso é aceito (útil só para escrever o texto).
+    """
+    try:
+        numeros = tuple(float(numero) for numero in coeficientes)
+    except (TypeError, ValueError):
+        numeros = ()
+    if len(numeros) != 6:
+        raise ValueError(
+            "Uma equação do 2º grau é guardada como a tupla (A, B, C, D, E, F) de "
+            f"Ax² + Bxy + Cy² + Dx + Ey + F = 0, mas recebi {coeficientes!r}."
+        )
+    if exigir_segundo_grau and all(abs(numero) < TOLERANCIA for numero in numeros[:3]):
+        raise ValueError(
+            "Sem termos do 2º grau, a equação não é de uma cônica: é uma reta "
+            "(notebook 04)."
+        )
+    return numeros
+
+
+def _valores_compactos(valores: np.ndarray) -> np.ndarray:
+    """Guarda os valores de uma grade como inteiros de −100 a 100 (1 byte cada).
+
+    Usada por `desenhar_conica_geral`: a grade tem 160 mil números, e guardá-los com
+    todas as casas decimais deixaria cada figura (e o notebook) pesada demais. Para
+    desenhar a curva de nível zero, só importam os valores PERTO da curva (onde o
+    sinal troca): eles são divididos por uma escala que os deixa entre −90 e 90 e
+    arredondados. Longe da curva, os valores "estouram" o limite e viram ±100, o que
+    não muda nada no desenho: lá só o sinal importa.
+    """
+    sinal = np.sign(valores)
+    # Os pontos da grade vizinhos de um ponto com o sinal trocado (na horizontal ou na
+    # vertical) ficam "perto da curva".
+    perto = np.zeros(valores.shape, dtype=bool)
+    troca_h = sinal[:, 1:] != sinal[:, :-1]
+    troca_v = sinal[1:, :] != sinal[:-1, :]
+    perto[:, 1:] |= troca_h
+    perto[:, :-1] |= troca_h
+    perto[1:, :] |= troca_v
+    perto[:-1, :] |= troca_v
+    maior_perto = np.abs(valores[perto]).max() if perto.any() else 0.0
+    escala = maior_perto / 90 if maior_perto > 0 else 1.0
+    return np.clip(np.round(valores / escala), -100, 100).astype(np.int8)
 
 
 def _recortar_reta_na_janela(
@@ -1876,6 +1937,174 @@ def desenhar_parabola(
     return fig
 
 
+def desenhar_conica_geral(
+    fig: go.Figure,
+    coeficientes: Conica,
+    rotulo: str | None = None,
+    cor: str | None = None,
+    espessura: float = 2,
+    resolucao: int = 400,
+) -> go.Figure:
+    """Desenha os pontos com Ax² + Bxy + Cy² + Dx + Ey + F = 0 dentro da janela.
+
+    Desenha a curva sem saber o que ela é: é como o computador "enxerga" uma equação.
+    Funciona para qualquer cônica, inclusive degenerada (um ponto isolado pode não
+    aparecer, e um conjunto vazio não desenha nada).
+
+    Como funciona: o lado esquerdo da equação é calculado numa grade de
+    `resolucao × resolucao` pontos que cobre a janela (como a grade de pontos do
+    notebook 07). Onde ele é positivo, o ponto está "de um lado" da curva; onde é
+    negativo, "do outro". A curva é a fronteira entre os dois lados: a **curva de
+    nível zero**, que o Plotly traça com um gráfico de contorno (`go.Contour`).
+    Por isso, onde o lado esquerdo vale zero sem trocar de sinal (um ponto isolado,
+    como em x² + y² = 0, ou uma reta dupla, como em (x − 3)² = 0), a curva pode não
+    aparecer.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        coeficientes: a tupla (A, B, C, D, E, F).
+        rotulo: texto escrito logo acima do ponto mais alto da curva (opcional).
+        cor: cor da linha. Se não for informada, usa CORES["reta"].
+        espessura: espessura da linha.
+        resolucao: quantos pontos a grade tem em cada direção (mais pontos, curva
+            mais lisa e desenho mais lento).
+
+    Retorna:
+        A mesma figura, com a curva desenhada (só a parte que aparece na janela).
+
+    Levanta:
+        ValueError: se A = B = C = 0 (a equação não é de uma cônica), ou se a figura
+            não tiver os intervalos dos eixos definidos.
+
+    Exemplo:
+        >>> fig = criar_plano_cartesiano(x_min=-6, x_max=6, y_min=-6, y_max=6)
+        >>> fig = desenhar_conica_geral(fig, (0, 1, 0, 0, 0, -1), rotulo="xy = 1")
+    """
+    A, B, C, D, E, F = _como_conica(coeficientes)
+    if fig.layout.xaxis.range is None or fig.layout.yaxis.range is None:
+        raise ValueError(
+            "A figura precisa ter os intervalos dos eixos definidos: crie-a com "
+            "criar_plano_cartesiano."
+        )
+    x_min, x_max = fig.layout.xaxis.range
+    y_min, y_max = fig.layout.yaxis.range
+    cor = cor or CORES["reta"]
+    xs = np.linspace(x_min, x_max, resolucao)
+    ys = np.linspace(y_min, y_max, resolucao)
+    # meshgrid monta a grade: X[i, j] = xs[j] e Y[i, j] = ys[i] (a linha i é a altura).
+    X, Y = np.meshgrid(xs, ys)
+    valores = A * X**2 + B * X * Y + C * Y**2 + D * X + E * Y + F
+    fig.add_trace(
+        go.Contour(
+            x=xs, y=ys, z=_valores_compactos(valores),
+            # Um único contorno, no nível 0, sem pintar as regiões entre os níveis.
+            contours=dict(start=0, end=0, size=1, coloring="none"),
+            line=dict(color=cor, width=espessura),
+            showscale=False,
+            hoverinfo="skip",
+            showlegend=False,
+        )
+    )
+    if rotulo:
+        # Procuramos, em cada coluna da grade, onde o valor troca de sinal entre uma
+        # linha e a de cima: ali a curva passa. O rótulo fica acima do ponto mais alto.
+        troca = np.sign(valores[:-1, :]) * np.sign(valores[1:, :]) <= 0
+        linhas, _ = np.nonzero(troca)
+        if len(linhas) > 0:
+            i = linhas.max()
+            j = np.nonzero(troca[i])[0][0]
+            fig = _escrever(fig, (xs[j], ys[i]), rotulo, cor, 14,
+                            posicao_do_texto="top center")
+    return fig
+
+
+def desenhar_eixos_girados(
+    fig: go.Figure,
+    origem: Ponto = (0, 0),
+    angulo: float = 0,
+    comprimento: float | None = None,
+    rotulos: tuple[str, str] = ("x'", "y'"),
+    cor: str | None = None,
+) -> go.Figure:
+    """Desenha um novo par de eixos, transladado para `origem` e girado de `angulo`.
+
+    O primeiro eixo (x') faz o ângulo `angulo` (em graus, no sentido anti-horário) com
+    o eixo x; o segundo (y') é perpendicular a ele. Cada eixo tem uma seta na ponta
+    positiva e o rótulo junto dela. A função só DESENHA: ela não muda nenhuma
+    coordenada nem nenhuma equação (isso é conteúdo do notebook 14).
+
+    As direções dos eixos novos são os versores (cos θ, sen θ) e (−sen θ, cos θ),
+    como no ciclo trigonométrico (módulo 05) e nos versores do notebook 03.
+
+    Parâmetros:
+        fig: a figura (criada com `criar_plano_cartesiano`).
+        origem: a nova origem O', como (x, y).
+        angulo: o ângulo θ entre o eixo x e o eixo x', em graus.
+        comprimento: até onde cada eixo vai, a partir da origem, para cada lado. Com
+            None (o padrão), os eixos atravessam toda a janela.
+        rotulos: os nomes dos dois eixos novos.
+        cor: cor dos eixos. Se não for informada, usa CORES["destaque"] (diferente da
+            cor dos eixos originais).
+
+    Retorna:
+        A mesma figura, com os eixos desenhados (um eixo que passa fora da janela não
+        aparece).
+
+    Levanta:
+        ValueError: se comprimento=None e a figura não tiver os intervalos dos eixos
+            definidos, ou se o comprimento não for positivo.
+
+    Exemplo:
+        >>> fig = desenhar_eixos_girados(fig, origem=(2, 1), angulo=36.87)
+    """
+    o = _como_ponto_2d(origem)
+    cor = cor or CORES["destaque"]
+    if comprimento is not None and comprimento <= 0:
+        raise ValueError("O comprimento dos eixos precisa ser positivo.")
+    if comprimento is None:
+        if fig.layout.xaxis.range is None or fig.layout.yaxis.range is None:
+            raise ValueError(
+                "A figura precisa ter os intervalos dos eixos definidos: crie-a com "
+                "criar_plano_cartesiano (ou informe o comprimento)."
+            )
+        x_min, x_max = fig.layout.xaxis.range
+        y_min, y_max = fig.layout.yaxis.range
+    # As conversões de graus para radianos: o math trabalha em radianos.
+    t = math.radians(angulo)
+    u = np.array([math.cos(t), math.sin(t)])     # direção do eixo x'
+    v = np.array([-math.sin(t), math.cos(t)])    # direção do eixo y' (u girado de 90°)
+    for direcao, lado, rotulo in ((u, v, rotulos[0]), (v, -u, rotulos[1])):
+        if comprimento is None:
+            pedaco = _recortar_reta_na_janela(o, o + direcao, x_min, x_max, y_min, y_max)
+            if pedaco is None:
+                continue   # este eixo passa fora da janela
+            inicio, fim = pedaco
+            if np.dot(fim - inicio, direcao) < 0:
+                inicio, fim = fim, inicio   # o "fim" é a ponta positiva do eixo
+            # Encolhemos 3% em cada ponta, para a seta e o rótulo caberem na janela.
+            inicio, fim = inicio + 0.03 * (fim - inicio), fim - 0.03 * (fim - inicio)
+        else:
+            inicio, fim = o - comprimento * direcao, o + comprimento * direcao
+        if np.linalg.norm(fim - inicio) < TOLERANCIA:
+            continue
+        fig.add_trace(
+            go.Scatter(
+                x=[inicio[0], fim[0]], y=[inicio[1], fim[1]],
+                mode="lines",
+                line=dict(color=cor, width=2),
+                hoverinfo="skip",
+                showlegend=False,
+            )
+        )
+        # A seta: só a ponta, com uma "cauda" bem curta sobre o próprio eixo.
+        fig = desenhar_seta(fig, fim - 0.04 * (fim - inicio), fim, cor=cor, espessura=2)
+        # O rótulo fica junto da ponta, empurrado para o lado indicado por "lado": o do
+        # x' vai para o lado do y' positivo; o do y', para o lado do x' negativo.
+        fig = _escrever(fig, fim, rotulo, cor, 15,
+                        posicao_do_texto=_posicao_do_texto(lado[0], lado[1]))
+    return fig
+
+
 def desenhar_vetor(
     fig: go.Figure,
     vetor: Ponto,
@@ -2566,6 +2795,39 @@ def texto_equacao_parabola(parabola: Parabola, casas: int = 2) -> str:
         numero = ""
     sinal = _MENOS if abertura in ("baixo", "esquerda") else ""
     return f"{quadrado} = {sinal}{numero}{primeiro_grau}"
+
+
+def texto_equacao_conica_geral(
+    coeficientes: Conica, casas: int = 2, variaveis: tuple[str, str] = ("x", "y")
+) -> str:
+    """Escreve a equação Ax² + Bxy + Cy² + Dx + Ey + F = 0 em texto limpo.
+
+    Como as outras funções de texto, ela só escreve o que recebe: não classifica, não
+    simplifica e não confere se a equação representa mesmo uma curva. Pode ser usada
+    já no notebook 14.
+
+    Parâmetros:
+        coeficientes: a tupla (A, B, C, D, E, F).
+        casas: número máximo de casas decimais (inteiros aparecem sem casas).
+        variaveis: os nomes das duas variáveis. Use ("x'", "y'") para escrever a
+            equação num sistema de eixos novo.
+
+    Retorna:
+        O texto da equação, com vírgula decimal e o sinal de menos tipográfico (−).
+
+    Levanta:
+        ValueError: se os coeficientes não forem seis números.
+
+    Exemplo:
+        >>> texto_equacao_conica_geral((5, -6, 5, 0, 0, -8))
+        '5x² − 6xy + 5y² − 8 = 0'
+        >>> texto_equacao_conica_geral((2, 0, 8, 0, 0, -8), variaveis=("x'", "y'"))
+        "2x'² + 8y'² − 8 = 0"
+    """
+    A, B, C, D, E, F = _como_conica(coeficientes, exigir_segundo_grau=False)
+    vx, vy = variaveis
+    termos = [(A, f"{vx}²"), (B, f"{vx}{vy}"), (C, f"{vy}²"), (D, vx), (E, vy), (F, "")]
+    return f"{_juntar_termos(termos, casas)} = 0"
 
 
 # ==================================================================================
@@ -5689,3 +5951,487 @@ def tangente_a_parabola(p: Ponto, parabola: Parabola) -> tuple[float, float, flo
         termo = -coef_x * x0 + sentido * parametro * y0 - sentido * parametro * (y - y0)
     return (round(float(coef_x), 12) + 0.0, round(float(coef_y), 12) + 0.0,
             round(float(termo), 12) + 0.0)
+
+
+# --- Translação, rotação e cônica geral (notebook 14) ---
+# Mudar os eixos não é mover a figura: a curva fica parada e só as coordenadas mudam.
+# Com a nova origem O'(h, k) e os eixos girados de θ (do eixo x para o eixo x', no
+# sentido anti-horário), um ponto tem coordenadas (x', y') no sistema novo, com
+#     x = h + x'·cos θ − y'·sen θ    e    y = k + x'·sen θ + y'·cos θ.
+# Para reescrever uma equação no sistema novo, substitui-se x e y por essas expressões.
+# Os ângulos são dados em GRAUS, como em todo o módulo.
+def _limpar(valor: float, escala: float) -> float:
+    """Troca por 0.0 um número que só não é zero por causa dos arredondamentos.
+
+    "Muito pequeno" é comparado com a `escala` (o maior coeficiente da equação): assim
+    a mesma regra serve para equações com números grandes ou pequenos.
+    """
+    return 0.0 if abs(valor) < 1e-12 * max(escala, 1.0) else float(valor) + 0.0
+
+
+def para_eixos_novos(
+    p: Ponto, origem: Ponto = (0, 0), angulo: float = 0
+) -> tuple[float, float]:
+    """Calcula as coordenadas (x', y') de um ponto no sistema transladado e girado.
+
+    Deduzida no notebook 14 (Translação, rotação e cônica geral).
+
+    Primeiro a translação (o deslocamento de O' até P), depois a projeção nos versores
+    dos eixos novos: x' = (x − h)·cos θ + (y − k)·sen θ e
+    y' = −(x − h)·sen θ + (y − k)·cos θ.
+
+    Parâmetros:
+        p: o ponto P, como (x, y), no sistema original.
+        origem: a nova origem O'(h, k).
+        angulo: o ângulo θ do eixo x para o eixo x', em graus.
+
+    Retorna:
+        A tupla (x', y').
+
+    Exemplo:
+        >>> para_eixos_novos((2, 1), (2, 1), 30)
+        (0.0, 0.0)
+    """
+    x, y = _como_ponto_2d(p)
+    h, k = _como_ponto_2d(origem)
+    t = math.radians(angulo)   # o math trabalha em radianos
+    dx, dy = x - h, y - k
+    return (float(dx * math.cos(t) + dy * math.sin(t)) + 0.0,
+            float(-dx * math.sin(t) + dy * math.cos(t)) + 0.0)
+
+
+def para_eixos_originais(
+    p_linha: Ponto, origem: Ponto = (0, 0), angulo: float = 0
+) -> tuple[float, float]:
+    """Calcula as coordenadas (x, y) no sistema original de um ponto dado no sistema novo.
+
+    Deduzida no notebook 14 (Translação, rotação e cônica geral).
+
+    É o caminho de volta de `para_eixos_novos`: x = h + x'·cos θ − y'·sen θ e
+    y = k + x'·sen θ + y'·cos θ.
+
+    Parâmetros:
+        p_linha: o ponto, como (x', y'), no sistema novo.
+        origem: a nova origem O'(h, k), nas coordenadas originais.
+        angulo: o ângulo θ do eixo x para o eixo x', em graus.
+
+    Retorna:
+        A tupla (x, y).
+
+    Exemplo:
+        >>> para_eixos_originais((2, 0), (0, 0), 90)   # sobre o eixo y'
+        (0.0, 2.0)
+    """
+    x_linha, y_linha = _como_ponto_2d(p_linha)
+    h, k = _como_ponto_2d(origem)
+    t = math.radians(angulo)   # o math trabalha em radianos
+    x = h + x_linha * math.cos(t) - y_linha * math.sin(t)
+    y = k + x_linha * math.sin(t) + y_linha * math.cos(t)
+    return round(float(x), 12) + 0.0, round(float(y), 12) + 0.0
+
+
+def transladar_equacao(coefs: Conica, h: float, k: float) -> tuple[float, ...]:
+    """Reescreve a equação no sistema de eixos com a origem levada para (h, k).
+
+    Deduzida no notebook 14 (Translação, rotação e cônica geral).
+
+    Substituindo x = x' + h e y = y' + k, os termos do 2º grau não mudam e
+    D' = 2Ah + Bk + D, E' = Bh + 2Ck + E, F' = (o lado esquerdo calculado em (h, k)).
+
+    Parâmetros:
+        coefs: a tupla (A, B, C, D, E, F).
+        h, k: as coordenadas da nova origem O'.
+
+    Retorna:
+        A tupla (A', B', C', D', E', F') no sistema novo.
+
+    Levanta:
+        ValueError: se A = B = C = 0.
+
+    Exemplo:
+        >>> transladar_equacao((9, 0, 25, -36, 50, -164), 2, -1)
+        (9.0, 0.0, 25.0, 0.0, 0.0, -225.0)
+    """
+    A, B, C, D, E, F = _como_conica(coefs)
+    escala = max(abs(numero) for numero in (A, B, C, D, E, F))
+    novo_D = 2 * A * h + B * k + D
+    novo_E = B * h + 2 * C * k + E
+    novo_F = A * h**2 + B * h * k + C * k**2 + D * h + E * k + F
+    return tuple(_limpar(valor, escala) for valor in (A, B, C, novo_D, novo_E, novo_F))
+
+
+def rotacionar_equacao(coefs: Conica, angulo: float) -> tuple[float, ...]:
+    """Reescreve a equação no sistema de eixos girado de `angulo` (em graus).
+
+    Deduzida no notebook 14 (Translação, rotação e cônica geral).
+
+    Substituindo x = x'·cos θ − y'·sen θ e y = x'·sen θ + y'·cos θ:
+        A' = A·cos²θ + B·cos θ·sen θ + C·sen²θ
+        B' = 2(C − A)·sen θ·cos θ + B(cos²θ − sen²θ)
+        C' = A·sen²θ − B·sen θ·cos θ + C·cos²θ
+        D' = D·cos θ + E·sen θ,   E' = −D·sen θ + E·cos θ,   F' = F.
+
+    Parâmetros:
+        coefs: a tupla (A, B, C, D, E, F).
+        angulo: o ângulo θ do eixo x para o eixo x', em graus.
+
+    Retorna:
+        A tupla (A', B', C', D', E', F') no sistema girado.
+
+    Levanta:
+        ValueError: se A = B = C = 0.
+
+    Exemplo:
+        >>> rotacionar_equacao((5, -6, 5, 0, 0, -8), 45)
+        (2.0, 0.0, 8.0, 0.0, 0.0, -8.0)
+    """
+    A, B, C, D, E, F = _como_conica(coefs)
+    escala = max(abs(numero) for numero in (A, B, C, D, E, F))
+    t = math.radians(angulo)   # o math trabalha em radianos
+    c, s = math.cos(t), math.sin(t)
+    novos = (
+        A * c**2 + B * c * s + C * s**2,
+        2 * (C - A) * s * c + B * (c**2 - s**2),
+        A * s**2 - B * s * c + C * c**2,
+        D * c + E * s,
+        -D * s + E * c,
+        F,
+    )
+    # Arredondamos em 14 algarismos significativos (contados a partir do maior
+    # coeficiente) para que 2 apareça como 2.0, e não como 1.9999999999999996.
+    casas = 14 - max(0, int(math.log10(max(escala, 1.0))))
+    return tuple(_limpar(round(valor, casas), escala) for valor in novos)
+
+
+def angulo_que_elimina_xy(coefs: Conica) -> float:
+    """Calcula o ângulo de rotação dos eixos que faz o termo xy desaparecer.
+
+    Deduzida no notebook 14 (Translação, rotação e cônica geral).
+
+    É o θ entre 0° e 90° (exclusive) com cotg 2θ = (A − C)/B. Se B = 0, não é preciso
+    girar (θ = 0); se A = C e B ≠ 0, θ = 45°.
+
+    Parâmetros:
+        coefs: a tupla (A, B, C, D, E, F).
+
+    Retorna:
+        O ângulo θ, em graus.
+
+    Levanta:
+        ValueError: se A = B = C = 0.
+
+    Exemplo:
+        >>> round(angulo_que_elimina_xy((369, -384, 481, -1092, -194, -4436)), 2)
+        36.87
+    """
+    A, B, C, D, E, F = _como_conica(coefs)
+    escala = max(abs(numero) for numero in (A, B, C, D, E, F))
+    if abs(B) < 1e-12 * max(escala, 1.0):
+        return 0.0
+    # tg 2θ = B/(A − C). O atan2 acerta o quadrante de 2θ; o "% 180" escolhe o 2θ
+    # entre 0° e 180° (a cotangente se repete de 180° em 180°), ou seja, θ entre 0° e 90°.
+    dois_theta = math.degrees(math.atan2(B, A - C)) % 180
+    return dois_theta / 2
+
+
+def discriminante_conica(coefs: Conica) -> float:
+    """Calcula o discriminante B² − 4AC da equação do 2º grau.
+
+    Deduzida no notebook 14 (Translação, rotação e cônica geral).
+
+    Ele não muda quando os eixos giram, e o sinal dá o tipo: negativo, tipo elipse;
+    zero, tipo parábola; positivo, tipo hipérbole.
+
+    Parâmetros:
+        coefs: a tupla (A, B, C, D, E, F).
+
+    Retorna:
+        O número B² − 4AC.
+
+    Levanta:
+        ValueError: se A = B = C = 0.
+
+    Exemplo:
+        >>> discriminante_conica((369, -384, 481, -1092, -194, -4436))
+        -562500.0
+    """
+    A, B, C, _, _, _ = _como_conica(coefs)
+    return B**2 - 4 * A * C
+
+
+def reduzir_conica(coefs: Conica, tolerancia: float = 1e-9) -> dict:
+    """Reduz a equação do 2º grau: gira, translada, classifica e lê a forma reduzida.
+
+    Deduzida no notebook 14 (Translação, rotação e cônica geral).
+
+    O procedimento: (1) girar os eixos do ângulo que elimina o termo xy; (2) completar
+    quadrados, isto é, transladar a origem para o centro (ou para o vértice); (3) ler o
+    tipo pelos sinais dos coeficientes que sobraram.
+
+    Parâmetros:
+        coefs: a tupla (A, B, C, D, E, F).
+        tolerancia: abaixo de `tolerancia` vezes o maior coeficiente, um número é
+            considerado zero.
+
+    Retorna:
+        Um dicionário com as chaves:
+        - "tipo": o mesmo texto de `classificar_conica`;
+        - "angulo": o ângulo θ da rotação usada, em graus;
+        - "origem": a nova origem O' (o centro, o vértice ou, nas degeneradas, um
+          ponto do eixo de simetria), nas coordenadas ORIGINAIS;
+        - "coeficientes_reduzidos": a tupla (A, B, C, D, E, F) no sistema novo
+          (girado e transladado);
+        - "forma" (só nas cônicas não degeneradas): a tupla da cônica NO SISTEMA NOVO,
+          no formato dos notebooks 08 (circunferência), 11 (elipse), 12 (hipérbole) ou
+          13 (parábola). O centro (ou vértice) dela é sempre (0, 0).
+
+    Levanta:
+        ValueError: se A = B = C = 0.
+
+    Exemplo:
+        >>> r = reduzir_conica((369, -384, 481, -1092, -194, -4436))
+        >>> r["tipo"], r["origem"], r["forma"]
+        ('elipse', (2.0, 1.0), ((0.0, 0.0), 5.0, 3.0, 'x'))
+    """
+    numeros = _como_conica(coefs)
+    escala = max(abs(numero) for numero in numeros)
+
+    def eh_zero(valor: float) -> bool:
+        return abs(valor) < tolerancia * escala
+
+    # 1) Girar: o termo xy some.
+    theta = angulo_que_elimina_xy(numeros)
+    A1, _, C1, D1, E1, F1 = rotacionar_equacao(numeros, theta)
+    zero_a, zero_c = eh_zero(A1), eh_zero(C1)
+    forma = None
+    if not zero_a and not zero_c:
+        # 2) Completar quadrados nas duas variáveis: A1(x' − h)² + C1(y' − k)² = K.
+        h, k = -D1 / (2 * A1), -E1 / (2 * C1)
+        K = A1 * h**2 + C1 * k**2 - F1
+        reduzidos = (A1, 0.0, C1, 0.0, 0.0, -K)
+        if A1 * C1 > 0:
+            if eh_zero(K):
+                tipo = "ponto"
+            elif K * A1 < 0:
+                tipo = "vazio"
+            elif math.isclose(A1, C1, rel_tol=1e-9):
+                tipo = "circunferencia"
+                forma = ((0.0, 0.0), math.sqrt(K / A1))
+            else:
+                tipo = "elipse"
+                horizontal, vertical = math.sqrt(K / A1), math.sqrt(K / C1)
+                eixo = "x" if horizontal >= vertical else "y"
+                forma = ((0.0, 0.0), max(horizontal, vertical),
+                         min(horizontal, vertical), eixo)
+        elif eh_zero(K):
+            tipo = "par de retas concorrentes"
+        else:
+            tipo = "hiperbole"
+            if K / A1 > 0:   # o termo positivo é o do x': eixo real horizontal
+                forma = ((0.0, 0.0), math.sqrt(K / A1), math.sqrt(-K / C1), "x")
+            else:
+                forma = ((0.0, 0.0), math.sqrt(K / C1), math.sqrt(-K / A1), "y")
+    else:
+        # Tipo parábola: só uma das variáveis aparece ao quadrado. Para não escrever
+        # tudo duas vezes, chamamos de "u" a variável ao quadrado e de "w" a outra.
+        deitada = zero_a                  # x' não aparece ao quadrado: parábola deitada
+        Q, Du, Dw = (C1, E1, D1) if deitada else (A1, D1, E1)
+        centro_u = -Du / (2 * Q)
+        resto = F1 - Q * centro_u**2      # Q(u − centro_u)² + Dw·w + resto = 0
+        if not eh_zero(Dw):
+            centro_w = -resto / Dw        # Q(u − centro_u)² = −Dw(w − centro_w)
+            coeficiente = -Dw / Q         # (u − centro_u)² = coeficiente·(w − centro_w)
+            tipo = "parabola"
+            if deitada:
+                abertura = "direita" if coeficiente > 0 else "esquerda"
+            else:
+                abertura = "cima" if coeficiente > 0 else "baixo"
+            forma = ((0.0, 0.0), abs(coeficiente) / 2, abertura)
+            reduzidos = (0.0, 0.0, Q, Dw, 0.0, 0.0) if deitada else (
+                Q, 0.0, 0.0, 0.0, Dw, 0.0)
+        else:
+            centro_w = 0.0
+            K = -resto / Q                # (u − centro_u)² = K
+            if eh_zero(K):
+                tipo = "reta dupla"
+            elif K > 0:
+                tipo = "par de retas paralelas"
+            else:
+                tipo = "vazio"
+            reduzidos = (0.0, 0.0, Q, 0.0, 0.0, resto) if deitada else (
+                Q, 0.0, 0.0, 0.0, 0.0, resto)
+        h, k = (centro_w, centro_u) if deitada else (centro_u, centro_w)
+    # 3) A nova origem, de volta ao sistema original (desfazendo a rotação).
+    origem = para_eixos_originais((h, k), (0, 0), theta)
+    resultado = {
+        "tipo": tipo,
+        "angulo": theta,
+        "origem": origem,
+        "coeficientes_reduzidos": tuple(_limpar(v, escala) for v in reduzidos),
+    }
+    if forma is not None:
+        resultado["forma"] = forma
+    return resultado
+
+
+def classificar_conica(coefs: Conica, tolerancia: float = 1e-9) -> str:
+    """Diz que curva a equação Ax² + Bxy + Cy² + Dx + Ey + F = 0 representa.
+
+    Deduzida no notebook 14 (Translação, rotação e cônica geral).
+
+    O discriminante B² − 4AC dá a família (tipo elipse, tipo parábola ou tipo
+    hipérbole); a forma reduzida (veja `reduzir_conica`) decide entre a cônica de
+    verdade e as degeneradas.
+
+    Parâmetros:
+        coefs: a tupla (A, B, C, D, E, F).
+        tolerancia: abaixo de `tolerancia` vezes o maior coeficiente, um número é
+            considerado zero.
+
+    Retorna:
+        Exatamente um destes textos (sem acentos): "circunferencia", "elipse",
+        "hiperbole", "parabola", "ponto", "vazio", "par de retas concorrentes",
+        "par de retas paralelas" ou "reta dupla".
+
+    Levanta:
+        ValueError: se A = B = C = 0.
+
+    Exemplo:
+        >>> classificar_conica((0, 1, 0, 0, 0, -1))
+        'hiperbole'
+        >>> classificar_conica((1, 0, -1, -2, 0, 1))
+        'par de retas concorrentes'
+    """
+    return reduzir_conica(coefs, tolerancia)["tipo"]
+
+
+def conica_por_foco_diretriz(foco: Ponto, diretriz: Reta, e: float) -> tuple[float, ...]:
+    """Encontra a equação dos pontos P com PF = e·d(P, diretriz).
+
+    Deduzida no notebook 14 (Translação, rotação e cônica geral).
+
+    Elevando ao quadrado, PF² = e²·(ax + by + c)²/(a² + b²); multiplicando tudo por
+    a² + b², a equação fica sem frações. Vale para qualquer posição da diretriz: uma
+    diretriz inclinada dá uma cônica girada (com termo xy). Com e < 1 sai uma elipse;
+    com e = 1, uma parábola; com e > 1, uma hipérbole. Se o foco estiver sobre a
+    diretriz, a equação é de uma cônica degenerada.
+
+    Parâmetros:
+        foco: o foco F, como (x, y).
+        diretriz: a reta (a, b, c) da diretriz.
+        e: a excentricidade (positiva).
+
+    Retorna:
+        A tupla (A, B, C, D, E, F) da cônica.
+
+    Levanta:
+        ValueError: se e não for positivo ou se a diretriz não for uma reta válida.
+
+    Exemplo:
+        >>> conica_por_foco_diretriz((0, 0), (1, 0, 4), 0.5)   # 3x² + 4y² − 8x − 16 = 0
+        (0.75, 0.0, 1.0, -2.0, 0.0, -4.0)
+    """
+    if e <= 0:
+        raise ValueError(
+            "A excentricidade e precisa ser positiva (a circunferência, com e = 0, não "
+            "tem diretriz)."
+        )
+    fx, fy = _como_ponto_2d(foco)
+    a, b, c = _como_reta(diretriz)
+    n2 = a**2 + b**2   # o quadrado do módulo do vetor normal da diretriz
+    e2 = e**2
+    novos = (
+        n2 - e2 * a**2,
+        -2 * e2 * a * b,
+        n2 - e2 * b**2,
+        -2 * fx * n2 - 2 * e2 * a * c,
+        -2 * fy * n2 - 2 * e2 * b * c,
+        (fx**2 + fy**2) * n2 - e2 * c**2,
+    )
+    escala = max(abs(numero) for numero in novos)
+    return tuple(_limpar(round(valor, 12), escala) for valor in novos)
+
+
+def coeficientes_da_conica(forma: tuple, tipo: str | None = None) -> tuple[float, ...]:
+    """Escreve uma circunferência, elipse, hipérbole ou parábola na forma (A, ..., F).
+
+    Deduzida no notebook 14 (Translação, rotação e cônica geral).
+
+    É o caminho inverso da redução: parte da tupla de uma cônica de eixos paralelos
+    aos eixos coordenados e desenvolve os quadrados da equação reduzida.
+
+    O tipo é reconhecido pelo formato da tupla: (centro, raio) é uma circunferência e
+    (vertice, p, abertura) é uma parábola. A elipse e a hipérbole têm o MESMO formato,
+    (centro, a, b, eixo): uma tupla de quatro partes é lida como elipse, a menos que
+    você informe tipo="hiperbole".
+
+    Parâmetros:
+        forma: a tupla da cônica (notebooks 08, 11, 12 e 13).
+        tipo: "elipse" ou "hiperbole", só para tuplas de quatro partes (opcional).
+
+    Retorna:
+        A tupla (A, B, C, D, E, F), sem nenhuma simplificação.
+
+    Levanta:
+        ValueError: se a tupla não tiver 2, 3 ou 4 partes, se alguma parte for
+            inválida, ou se o tipo não for "elipse" nem "hiperbole".
+
+    Exemplo:
+        >>> coeficientes_da_conica(((2, -1), 5, 3, "x"))
+        (9.0, 0.0, 25.0, -36.0, 50.0, -164.0)
+        >>> coeficientes_da_conica(((0, 0), 4, 3, "x"), tipo="hiperbole")
+        (9.0, 0.0, -16.0, 0.0, 0.0, -144.0)
+    """
+    try:
+        partes = len(forma)
+    except TypeError:
+        partes = 0
+    if partes == 2:
+        centro, raio = forma
+        if raio <= 0:
+            raise ValueError("O raio de uma circunferência precisa ser positivo.")
+        x0, y0 = _como_ponto_2d(centro)
+        # (x − x0)² + (y − y0)² − r² = 0
+        P, Q, R = 1.0, 1.0, -float(raio) ** 2
+    elif partes == 3:
+        vertice, p, abertura = _como_parabola(forma)
+        x0, y0 = vertice
+        sentido, deitada = _sentido_e_deitada(abertura)
+        if deitada:
+            # (y − y0)² − sentido·2p(x − x0) = 0
+            coeficientes = (0.0, 0.0, 1.0, -sentido * 2 * p, -2 * y0,
+                            y0**2 + sentido * 2 * p * x0)
+        else:
+            # (x − x0)² − sentido·2p(y − y0) = 0
+            coeficientes = (1.0, 0.0, 0.0, -2 * x0, -sentido * 2 * p,
+                            x0**2 + sentido * 2 * p * y0)
+        return tuple(float(v) + 0.0 for v in coeficientes)
+    elif partes == 4:
+        tipo_sem_acento = (tipo or "elipse").strip().lower().replace("é", "e")
+        if tipo_sem_acento == "elipse":
+            centro, _, _, _ = _como_elipse(forma)
+            horizontal, vertical = _semieixos_na_horizontal_e_na_vertical(forma)
+            # (x − x0)²/h² + (y − y0)²/v² = 1, multiplicada por h²·v²
+            P, Q, R = vertical**2, horizontal**2, -(horizontal**2) * vertical**2
+        elif tipo_sem_acento == "hiperbole":
+            centro, a, b, eixo = _como_hiperbole(forma)
+            if eixo == "x":   # (x − x0)²/a² − (y − y0)²/b² = 1, vezes a²·b²
+                P, Q = b**2, -(a**2)
+            else:             # (y − y0)²/a² − (x − x0)²/b² = 1, vezes a²·b²
+                P, Q = -(a**2), b**2
+            R = -(a**2) * b**2
+        else:
+            raise ValueError(
+                f'O tipo de uma tupla (centro, a, b, eixo) precisa ser "elipse" ou '
+                f'"hiperbole", mas recebi {tipo!r}.'
+            )
+        x0, y0 = centro
+    else:
+        raise ValueError(
+            "Esperava a tupla de uma circunferência (centro, raio), de uma parábola "
+            "(vertice, p, abertura) ou de uma elipse ou hipérbole (centro, a, b, eixo), "
+            f"mas recebi {forma!r}."
+        )
+    # P(x − x0)² + Q(y − y0)² + R = 0, desenvolvida.
+    coeficientes = (P, 0.0, Q, -2 * P * x0, -2 * Q * y0, P * x0**2 + Q * y0**2 + R)
+    return tuple(float(v) + 0.0 for v in coeficientes)
